@@ -29,4 +29,13 @@ curl --fail --show-error https://cezeos.pw/.well-known/cezeos-region.json
 curl --head --show-error https://www.cezeos.pw/
 ```
 
-Ожидаются `status: ok`, `origin: https://cezeos.pw` и перенаправление на основной домен. Чтобы включить вход через Telegram, зарегистрируйте `https://cezeos.pw/api/auth/telegram/callback` в BotFather, добавьте Client ID и Client Secret в `.env` на VPS и повторно выполните `docker compose -p cezeos up -d --wait`. До подключения провайдера публичная лента открывается гостям, деморегистрация выключена. [Telegram Login](https://core.telegram.org/bots/telegram-login)
+Ожидаются `status: ok`, `origin: https://cezeos.pw` и перенаправление на основной домен. Чтобы включить вход через Telegram, зарегистрируйте `https://cezeos.pw/api/auth/telegram/callback` в BotFather, добавьте Client ID и Client Secret в `.env` на VPS и повторно выполните `docker compose -p cezeos up -d --wait`. До подключения провайдера публичная лента открывается гостям, деморегистрация выключена. `CEZEOS_ALLOW_DEMO=1` на этом сервере не включается: сервер откажется запускаться.
+
+## Старые демоданные
+
+Базы, созданные до PR #1, содержат демонстрационных людей, сообщества, записи, комментарий, реакции и статью Wiki. Проверьте и удалите их по [процедуре](../docs/operations/demo-data.md):
+
+```sh
+docker compose -p cezeos exec -T region node operator.mjs purge-demo
+docker compose -p cezeos exec -T region node operator.mjs purge-demo --apply --backup /data/backups/before-purge.sqlite
+``` [Telegram Login](https://core.telegram.org/bots/telegram-login)

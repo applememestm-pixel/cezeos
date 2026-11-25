@@ -8,6 +8,7 @@ import { telegramSettings, telegramLogin } from './telegram.mjs';
 import { openRegion } from './region.mjs';
 import { createGovernance } from './governance.mjs';
 import { createEcosystem } from './ecosystem.mjs';
+import { assertDemoStartupSafe, demoRequested, demoRequestAllowed } from './demo.mjs';
 
 const root = fileURLToPath(new URL('./public/', import.meta.url));
 const data = resolve(process.env.CEZEOS_DATA_DIR || fileURLToPath(new URL('./data/', import.meta.url)));
@@ -15,8 +16,9 @@ const maxMedia = 24 * 1024 * 1024;
 const telegramConfig = telegramSettings(process.env);
 const sessionAge = 30 * 24 * 60 * 60;
 const loopbackHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/;
-const demoAllowed = process.env.CEZEOS_ALLOW_DEMO === '1';
-const loopbackPeer = (address) => address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+// До открытия базы: openStore записывает демоданные при CEZEOS_ALLOW_DEMO=1.
+assertDemoStartupSafe(process.env);
+const demoAllowed = demoRequested(process.env);
 const assets = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp',
@@ -218,9 +220,10 @@ async function api(req, res, url) {
   const secureSession = publicOrigin?.startsWith('https:') ?? false;
   // CZ-SEC-001: demo sign-in (an account with no login at all) only when the
   // operator turned it on explicitly AND the connection really comes from this
-  // machine. The Host header alone was spoofable: `Host: localhost` from any
-  // address opened it on a bare `node server.mjs` bound to 0.0.0.0.
-  const demo = demoAllowed && loopbackHost.test(req.headers.host || '') && loopbackPeer(req.socket.remoteAddress);
+  // machine directly. A request with forwarding headers came through a reverse
+  // proxy (Caddy, nginx…) whose own TCP peer is loopback; X-Forwarded-For and
+  // similar values are never trusted to name the client. See demo.mjs.
+  const demo = demoRequestAllowed(demoAllowed, req);
   if (method === 'GET' && resource === 'auth' && id === 'telegram' && ['start','callback'].includes(action) && path.length === 3) {
     return handleTelegram(req, res, url);
   }
