@@ -23,16 +23,16 @@ async function legacyDatabase({ realPostInDemoGroup = false } = {}) {
   const db = openStore(resolve(directory, 'cezeos.sqlite'));
   if (previous === undefined) delete process.env.CEZEOS_SAMPLE_DATA; else process.env.CEZEOS_SAMPLE_DATA = previous;
   const now = Date.now();
-  db.prepare('INSERT INTO profiles VALUES (?, ?, ?, ?, ?)').run('real-1', 'Настоящий', 'author.real-1-full-uuid', '', 'mint');
-  db.prepare('INSERT INTO profiles VALUES (?, ?, ?, ?, ?)').run('maybe-demo', 'Гость', 'author.0a1b2c3d', '', 'mint');
+  db.prepare('INSERT INTO profiles (id, name, handle, bio, color) VALUES (?, ?, ?, ?, ?)').run('real-1', 'Настоящий', 'author.real-1-full-uuid', '', 'mint');
+  db.prepare('INSERT INTO profiles (id, name, handle, bio, color) VALUES (?, ?, ?, ?, ?)').run('maybe-demo', 'Гость', 'author.0a1b2c3d', '', 'mint');
   db.prepare(`INSERT INTO posts (id, author, body, created) VALUES ('real-post', 'real-1', 'Моя запись', ?)`).run(now);
   db.prepare(`INSERT INTO comments VALUES ('real-comment', 'after-rain', 'real-1', 'Красиво', ?)`).run(now);
   db.prepare(`INSERT INTO comments VALUES ('demo-on-real', 'real-post', 'anya', 'Демоответ', ?)`).run(now);
-  db.prepare(`INSERT INTO reactions VALUES ('real-1', 'after-rain')`).run();
-  db.prepare(`INSERT INTO reactions VALUES ('misha', 'real-post')`).run();
+  db.prepare(`INSERT INTO reactions (member, post) VALUES ('real-1', 'after-rain')`).run();
+  db.prepare(`INSERT INTO reactions (member, post) VALUES ('misha', 'real-post')`).run();
   db.prepare(`INSERT INTO bookmarks VALUES ('real-1', 'nord-track', ?)`).run(now);
   db.prepare(`INSERT INTO memberships (member, group_id) VALUES ('real-1', 'quiet-frame')`).run();
-  db.prepare(`INSERT INTO follows VALUES ('real-1', 'liza')`).run();
+  db.prepare(`INSERT INTO follows (member, target) VALUES ('real-1', 'liza')`).run();
   db.prepare(`INSERT INTO wiki VALUES ('cezeos', 2, 'CeZeOs', 'Сообщество', 'Правка участника', 'real-1', ?)`).run(now);
   if (realPostInDemoGroup) {
     db.prepare(`INSERT INTO posts (id, author, group_id, body, created) VALUES ('real-in-group', 'real-1', 'archive', 'В сообществе', ?)`).run(now);
@@ -131,5 +131,33 @@ test('purge refuses to run while demo or sample data is switched on', async () =
         cwd: root, env: { ...process.env, CEZEOS_DATA_DIR: directory, [flag]: '1' }
       }), /Уберите/);
     }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('purge removes reposts of demo posts, demo boards and blocks (2.0 tables) and keeps the rest', async () => {
+  const directory = await legacyDatabase();
+  try {
+    const file = resolve(directory, 'cezeos.sqlite');
+    const db = new DatabaseSync(file);
+    const now = Date.now();
+    db.prepare("INSERT INTO posts (id, author, body, kind, created, repost_of) VALUES ('repost-of-demo', 'real-1', 'смотрите', 'repost', ?, 'after-rain')").run(now);
+    db.prepare("INSERT INTO boards (id, owner, title, created) VALUES ('demo-board', 'anya', 'Демо', ?), ('real-board', 'real-1', 'Моя', ?)").run(now, now);
+    db.prepare("INSERT INTO board_items (board, post, added) VALUES ('real-board', 'after-rain', ?), ('real-board', 'real-post', ?)").run(now, now);
+    db.prepare("INSERT INTO blocks (member, target, created) VALUES ('real-1', 'liza', ?)").run(now);
+    db.close();
+    const { stdout } = await operator(directory);
+    assert.match(stdout, /"realRepostsOfDemoPosts": 1/);
+    await operator(directory, '--apply', '--backup', resolve(directory, 'b.sqlite'));
+    const after = new DatabaseSync(file, { readOnly: true });
+    try {
+      const n = sql => after.prepare(sql).get().n;
+      assert.equal(n("SELECT count(*) AS n FROM posts WHERE id = 'repost-of-demo'"), 0, 'repost of a demo post is gone');
+      assert.equal(n("SELECT count(*) AS n FROM boards WHERE id = 'demo-board'"), 0);
+      assert.equal(n("SELECT count(*) AS n FROM boards WHERE id = 'real-board'"), 1);
+      assert.equal(n("SELECT count(*) AS n FROM board_items WHERE board = 'real-board'"), 1, 'only the real post stays on the real board');
+      assert.equal(n('SELECT count(*) AS n FROM blocks'), 0);
+      assert.equal(n("SELECT count(*) AS n FROM posts WHERE id = 'real-post'"), 1);
+      assert.equal(after.prepare('PRAGMA foreign_key_check').all().length, 0);
+    } finally { after.close(); }
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

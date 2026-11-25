@@ -66,6 +66,8 @@ function legacyDatabase(file) {
       work_type TEXT NOT NULL DEFAULT 'Оригинал', media_path TEXT, media_mime TEXT, visibility TEXT NOT NULL DEFAULT 'public',
       created INTEGER NOT NULL, pinned INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE reactions (member TEXT REFERENCES profiles, post TEXT REFERENCES posts ON DELETE CASCADE, PRIMARY KEY (member, post));
+    CREATE TABLE bookmarks (member TEXT NOT NULL REFERENCES profiles, post TEXT NOT NULL REFERENCES posts ON DELETE CASCADE, saved INTEGER NOT NULL, PRIMARY KEY (member,post));
+    CREATE TABLE comments (id TEXT PRIMARY KEY, post TEXT REFERENCES posts ON DELETE CASCADE, author TEXT REFERENCES profiles, body TEXT NOT NULL, created INTEGER NOT NULL);
     INSERT INTO profiles VALUES ('a', 'Аня', 'anna', '', 'mint');
     INSERT INTO posts (id, author, body, title, created) VALUES ('old-1', 'a', 'Старая ЗАПИСЬ про Эмбиент', '', 1);
   `);
@@ -74,10 +76,11 @@ function legacyDatabase(file) {
 
 test('migrations upgrade a v0.2 database, are idempotent and refuse a newer schema', async () => {
   const directory = await mkdtemp(resolve(root, 'data-test-migrate-'));
+  let db;
   try {
-    const db = legacyDatabase(resolve(directory, 'old.sqlite'));
+    db = legacyDatabase(resolve(directory, 'old.sqlite'));
     assert.equal(schemaVersion(db), 0);
-    assert.deepEqual(migrate(db), [1, 2]);
+    assert.deepEqual(migrate(db), [1, 2, 3, 4, 5, 6, 7]);
     assert.equal(schemaVersion(db), latestVersion);
     assert.deepEqual(migrate(db), [], 'second run changes nothing');
     const hits = db.prepare(`SELECT p.id FROM posts p WHERE p.rowid IN (SELECT rowid FROM posts_search WHERE posts_search MATCH '"эмбиент"')`).all();
@@ -86,8 +89,10 @@ test('migrations upgrade a v0.2 database, are idempotent and refuse a newer sche
     assert.equal(db.prepare('SELECT count(*) AS n FROM posts').get().n, 1, 'data kept');
     db.exec('PRAGMA user_version = 999');
     assert.throws(() => migrate(db), /новее/);
-    db.close();
-  } finally { await rm(directory, { recursive: true, force: true }); }
+  } finally {
+    try { db.close(); } catch {}
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('search index follows inserts, edits and deletes', async () => {
@@ -96,7 +101,7 @@ test('search index follows inserts, edits and deletes', async () => {
     const db = openStore(resolve(directory, 'cezeos.sqlite'));
     const find = text => db.prepare(`SELECT id FROM posts WHERE rowid IN (SELECT rowid FROM posts_search WHERE posts_search MATCH ?)`)
       .all('"' + text + '"').map(row => row.id);
-    db.exec(`INSERT INTO profiles VALUES ('a', 'A', 'a', '', 'mint');
+    db.exec(`INSERT INTO profiles (id, name, handle, bio, color) VALUES ('a', 'A', 'a', '', 'mint');
       INSERT INTO posts (id, author, body, created) VALUES ('p', 'a', 'первый текст', 1)`);
     assert.deepEqual(find('первый'), ['p']);
     db.exec(`UPDATE posts SET body = 'второй текст' WHERE id = 'p'`);
@@ -115,7 +120,7 @@ test('SQL visibility predicate matches canRead for every post and viewer', async
   try {
     const db = openStore(resolve(directory, 'cezeos.sqlite'));
     const people = ['u0', 'u1', 'u2', 'u3', 'u4'];
-    for (const id of people) db.prepare('INSERT INTO profiles VALUES (?, ?, ?, ?, ?)').run(id, id, id, '', 'mint');
+    for (const id of people) db.prepare('INSERT INTO profiles (id, name, handle, bio, color) VALUES (?, ?, ?, ?, ?)').run(id, id, id, '', 'mint');
     db.exec(`INSERT INTO groups VALUES ('open', 'u0', 'o', '', 'mint', 0), ('closed', 'u1', 'c', '', 'mint', 1);
       INSERT INTO memberships VALUES ('u1', 'closed', 'member'), ('u2', 'closed', 'pending'), ('u3', 'open', 'member');
       INSERT INTO friendships VALUES ('u0', 'u1', 'accepted'), ('u2', 'u0', 'accepted'), ('u3', 'u4', 'pending');`);
@@ -127,6 +132,9 @@ test('SQL visibility predicate matches canRead for every post and viewer', async
       }
     db.exec('PRAGMA foreign_keys = OFF');
     db.prepare("UPDATE posts SET group_id = 'ghost' WHERE id = 'p3'").run();
+    // Удалённые записи не видны никому, блокировка скрывает записи в обе стороны.
+    db.prepare("UPDATE posts SET deleted = 1 WHERE id IN ('p0', 'p20')").run();
+    db.exec("INSERT INTO blocks (member, target, created) VALUES ('u0', 'u3', 1), ('u4', 'u1', 1)");
     const { canRead } = createAccess(db);
     const visible = db.prepare(`SELECT p.id FROM posts p WHERE ${visibleSql('p')}`);
     const posts = db.prepare('SELECT * FROM posts').all();
@@ -264,7 +272,8 @@ test('token bucket refills over time and evicts old keys', () => {
   assert.equal(take('t', 'a'), 0, 'evicted key starts with a full bucket');
   assert.equal(limitClass('POST', 'session', 'demo'), 'auth');
   assert.equal(limitClass('GET', 'auth', 'telegram', 'start'), 'auth');
-  assert.equal(limitClass('POST', 'posts', undefined, undefined, true), 'upload');
+  assert.equal(limitClass('POST', 'posts', undefined, undefined, true), 'bulk');
+  assert.equal(limitClass('PUT', 'uploads'), 'upload');
   assert.equal(limitClass('POST', 'posts', 'x', 'like'), 'react');
   assert.equal(limitClass('POST', 'wiki'), 'write');
 });

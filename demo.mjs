@@ -78,6 +78,10 @@ function tableExists(db, name) {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
 }
 
+function tableHasColumn(db, table, column) {
+  return db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column) !== undefined;
+}
+
 function list(values) {
   return '(' + values.map(() => '?').join(',') + ')';
 }
@@ -107,6 +111,8 @@ export function inspectSampleData(db) {
       WHERE p.author IN ${P} AND r.member NOT IN ${P}`, ...profiles, ...profiles),
     realBookmarksOnDemoPosts: count(`SELECT count(*) AS n FROM bookmarks b JOIN posts p ON p.id = b.post
       WHERE p.author IN ${P} AND b.member NOT IN ${P}`, ...profiles, ...profiles),
+    realRepostsOfDemoPosts: tableHasColumn(db, 'posts', 'repost_of') ? count(`SELECT count(*) AS n FROM posts
+      WHERE repost_of IN (SELECT id FROM posts WHERE author IN ${P} OR group_id IN ${G}) AND author NOT IN ${P}`, ...profiles, ...groups, ...profiles) : 0,
     realMembershipsInDemoGroups: count(`SELECT count(*) AS n FROM memberships
       WHERE group_id IN ${G} AND member NOT IN ${P}`, ...groups, ...profiles),
     realFollowsOfDemoProfiles: count(`SELECT count(*) AS n FROM follows
@@ -141,7 +147,17 @@ export function purgeSampleData(db, { detachPosts = false } = {}) {
   try {
     if (detachPosts) removed.detachedPosts = run(`UPDATE posts SET group_id = NULL
       WHERE group_id IN ${G} AND author NOT IN ${P}`, ...groups, ...profiles);
+    // Версия 2.0: репосты демозаписей (ссылка repost_of), доски, блокировки, медиа.
+    if (tableHasColumn(db, 'posts', 'repost_of')) {
+      removed.reposts = run(`DELETE FROM posts WHERE repost_of IN (SELECT id FROM posts WHERE author IN ${P} OR group_id IN ${G})`, ...profiles, ...groups);
+    }
     removed.posts = run(`DELETE FROM posts WHERE author IN ${P} OR group_id IN ${G}`, ...profiles, ...groups);
+    if (tableExists(db, 'boards')) {
+      removed.boards = run(`DELETE FROM boards WHERE owner IN ${P}`, ...profiles);
+      removed.collection_settings = run(`DELETE FROM collection_settings WHERE member IN ${P}`, ...profiles);
+    }
+    if (tableExists(db, 'blocks')) removed.blocks = run(`DELETE FROM blocks WHERE member IN ${P} OR target IN ${P}`, ...profiles, ...profiles);
+    if (tableExists(db, 'post_media')) removed.post_media = run(`DELETE FROM post_media WHERE owner IN ${P}`, ...profiles);
     removed.comments = run(`DELETE FROM comments WHERE author IN ${P}`, ...profiles);
     removed.reactions = run(`DELETE FROM reactions WHERE member IN ${P}`, ...profiles);
     removed.bookmarks = run(`DELETE FROM bookmarks WHERE member IN ${P}`, ...profiles);

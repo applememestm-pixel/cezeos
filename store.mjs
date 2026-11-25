@@ -75,7 +75,7 @@ export function openStore(path) {
 function seed(db) {
   db.exec('BEGIN');
   try {
-    const profile = db.prepare('INSERT INTO profiles VALUES (?, ?, ?, ?, ?)');
+    const profile = db.prepare('INSERT INTO profiles (id, name, handle, bio, color) VALUES (?, ?, ?, ?, ?)');
     profile.run('liza', 'Лиза Мороз', 'liza.moroz', 'Фотография и прогулки без маршрута.', 'blue');
     profile.run('misha', 'Миша Норд', 'nord', 'Пишу эмбиент и собираю полевые записи.', 'violet');
     profile.run('anya', 'Аня Ветрова', 'vetrova', 'Куратор «Тихого кадра».', 'amber');
@@ -94,8 +94,8 @@ function seed(db) {
     post.run('after-rain', 'liza', 'quiet-frame', 'После дождя город на несколько минут становится совсем другим.\nВчерашний кадр из серии «Тишина между домами».', 'photo', 'Тишина между домами', 'Лиза Мороз', '/assets/after-rain.png', now - 3600000);
     post.run('nord-track', 'misha', 'low-frequency', 'Собрал короткую зарисовку из полевых записей и синтезатора.', 'audio', 'Между станциями', 'Миша Норд', '/assets/between-stations.wav', now - 7200000);
     post.run('archive-note', 'anya', null, 'Какие небольшие независимые фотопроекты вы читаете? Собираю список для энциклопедии CeZeOs.', 'text', '', '', null, now - 10800000);
-    db.prepare('INSERT INTO reactions VALUES (?, ?)').run('misha', 'after-rain');
-    db.prepare('INSERT INTO reactions VALUES (?, ?)').run('anya', 'after-rain');
+    db.prepare('INSERT INTO reactions (member, post) VALUES (?, ?)').run('misha', 'after-rain');
+    db.prepare('INSERT INTO reactions (member, post) VALUES (?, ?)').run('anya', 'after-rain');
     db.prepare('INSERT INTO comments VALUES (?, ?, ?, ?, ?)').run('sample-comment', 'after-rain', 'anya', 'Свет в окнах очень живой.', now - 3000000);
     db.prepare('INSERT INTO wiki VALUES (?, ?, ?, ?, ?, ?, ?)').run(
       'cezeos', 1, 'CeZeOs', 'Сообщество',
