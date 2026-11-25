@@ -23,13 +23,16 @@ function avatar(subject,style=''){
   const initials=(subject?.name||'').split(/\s+/).slice(0,2).map(word=>[...word][0]).join('');
   return '<span class="avatar '+color+' '+style+'" aria-hidden="true">'+(escape(initials)||icon('user'))+'</span>';
 }
-async function api(path,method='GET',body){
+async function request(path,method='GET',body){
   const options={method};
   if(body!==undefined){options.headers={'Content-Type':'application/json'}; options.body=JSON.stringify(body);}
   const response=await fetch('/api/'+path,options);
   const data=await response.json();
   if(!response.ok) throw new Error(data.error||'Не удалось выполнить запрос.');
-  return data;
+  return {data,next:response.headers.get('X-Next-Cursor')};
+}
+async function api(path,method='GET',body){
+  return (await request(path,method,body)).data;
 }
 let timer;
 function tell(message){
@@ -156,9 +159,10 @@ function postCard(post){
     btn('bookmark','',{symbol:'bookmark',css:'ghost'+(post.bookmarked?' bookmarked':''),data:data+' aria-pressed="'+post.bookmarked+'"',label:post.bookmarked?'Убрать из закладок':'Сохранить в закладки'})+
     btn('share','',{symbol:'link',css:'ghost',data,label:'Ссылка на публикацию'})+'</div></div><div class="comments" id="comments-'+escape(post.id)+'" hidden></div></article>';
 }
+const moreButton=()=>state.more?.next?'<div class="more" id="more">'+btn('more','Показать ещё',{css:'btn'})+'</div>':'';
 function postList(posts){
   if(!posts.length) return empty('Здесь пока нет публикаций.');
-  return '<div class="stack">'+posts.map(postCard).join('')+'</div>';
+  return '<div class="stack" id="post-list">'+posts.map(postCard).join('')+'</div>'+moreButton();
 }
 function peopleList(people){
   if(!people.length) return empty('Никого не найдено.');
@@ -203,8 +207,9 @@ function mobileSections(){
 async function view(page,id){
   if(authPages.has(page)) return {html:welcome(page)};
   const posts=async values=>{
-    const list=await api('posts?'+params(values));
-    return {list, html:postList(list)};
+    const page=await request('posts?'+params(values));
+    state.more={values,next:page.next};
+    return {list:page.data, html:postList(page.data)};
   };
   if(page==='feed'){
     const result=await posts({mode:state.mode,kind:state.filter});
@@ -299,6 +304,7 @@ async function render(){
   const token=++state.renderToken;
   const [page,id]=location.hash.slice(1).split('/');
   state.view=page||(state.me?'feed':'welcome');
+  state.more=null;
   if(state.me&&authPages.has(state.view)) state.view='feed';
   document.body.classList.toggle('auth-page',authPages.has(state.view));
   try {state.id=decodeURIComponent(id||'');}catch{state.id='';}
@@ -373,6 +379,19 @@ async function perform(key,data){
   switch(key){
     case 'account': return account();
     case 'demo': return demo();
+    case 'more': {
+      const more=state.more, route=state.renderToken;
+      if(!more?.next) return;
+      const page=await request('posts?'+params({...more.values,cursor:more.next}));
+      if(route!==state.renderToken||state.more!==more) return;
+      const fresh=page.data.filter(post=>!state.posts.has(post.id));
+      for(const post of fresh) state.posts.set(post.id,post);
+      $('#post-list').insertAdjacentHTML('beforeend',fresh.map(postCard).join(''));
+      state.more={values:more.values,next:page.next};
+      $('#more')?.remove();
+      $('#post-list').insertAdjacentHTML('afterend',moreButton());
+      return;
+    }
     case 'compose': return compose(data.kind,data.group);
     case 'timeline':
       state.mode=data.key;
@@ -455,8 +474,9 @@ async function perform(key,data){
     }
     case 'post-menu': {
       const post=state.posts.get(data.id), attrs=idAttr(data.id);
+      const pinnable=!post.group||post.group.owner===state.me?.id;
       return open('Действия с записью',stack(btn('post-edit','Редактировать',{symbol:'pen',data:attrs})+
-        btn('post-pin',post.pinned?'Открепить':'Закрепить',{data:attrs+' data-active="'+!post.pinned+'"'})+
+        (pinnable?btn('post-pin',post.pinned?'Открепить':'Закрепить',{data:attrs+' data-active="'+!post.pinned+'"'}):'')+
         btn('post-confirm','Удалить',{css:'btn danger',data:attrs})));
     }
     case 'post-edit':

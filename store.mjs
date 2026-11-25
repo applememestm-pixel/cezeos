@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { migrate } from './db/migrations.mjs';
 
 export function openStore(path) {
   const db = new DatabaseSync(path);
@@ -53,7 +54,16 @@ export function openStore(path) {
     );
     CREATE INDEX IF NOT EXISTS posts_chronology ON posts (created DESC);
     CREATE INDEX IF NOT EXISTS comments_post ON comments (post, created);
+    CREATE TABLE IF NOT EXISTS attachments (post TEXT PRIMARY KEY REFERENCES posts ON DELETE CASCADE, bytes BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_accounts (
+      client_id TEXT NOT NULL, subject TEXT NOT NULL, profile TEXT NOT NULL REFERENCES profiles,
+      PRIMARY KEY (client_id, subject)
+    );
   `);
+  // Поиск без учёта регистра для русского текста: встроенный lower() SQLite
+  // понимает только ASCII.
+  db.function('ru_lower', { deterministic: true }, value => typeof value === 'string' ? value.toLocaleLowerCase('ru') : value);
+  migrate(db, message => console.error(message));
   // Sample people, groups and posts only for demos and tests (CZ-SEC-001):
   // they were written into every new production database. Databases that
   // already have them keep them — the operator removes them by hand.

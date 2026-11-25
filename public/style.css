@@ -359,3 +359,5 @@ input[type="checkbox"]:checked::before { content: ""; width: .53rem; height: .29
 @media (max-width: 390px) {
   .timeline-tab { min-height: 44px; font-size: .73rem; padding-inline: .12rem; }
 }
+
+.more { display: flex; justify-content: center; margin-top: 14px; }
