@@ -10,3 +10,9 @@
 !operator.mjs
 !public/
 !public/**
+!demo.mjs
+!wiki.mjs
+!db/
+!db/**
+!lib/
+!lib/**
