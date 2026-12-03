@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ACE v1 package manifest",
+  "type": "object",
+  "required": ["name", "version", "aceVersion", "resources"],
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "\\S" },
+    "version": { "type": "string", "maxLength": 40, "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$" },
+    "aceVersion": { "const": 1 },
+    "resources": {
+      "type": "array",
+      "maxItems": 12,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(backgrounds/(main|light|dark|chat|chat-light|chat-dark)\\.png|preview\\.png|icons/(navigation|actions)\\.svg|fonts/(interface|messages|headings)\\.(woff2|woff|ttf|otf))$"
+      }
+    },
+    "author": { "type": "string", "maxLength": 100 },
+    "description": { "type": "string", "maxLength": 600 },
+    "license": { "type": "string", "maxLength": 160 },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": { "enum": ["web", "desktop", "android", "ios"] }
+    }
+  }
+}

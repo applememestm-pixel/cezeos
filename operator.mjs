@@ -1,5 +1,7 @@
-import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
+import { createAceCatalog } from './lib/ace-catalog.mjs';
+import { createCzo } from './lib/czo.mjs';
 import { backup } from 'node:sqlite';
 import { openStore } from './store.mjs';
 import { createGovernance } from './governance.mjs';
@@ -8,8 +10,11 @@ import { inspectSampleData, purgeSampleData, sampleDataRequested } from './demo.
 const data=resolve(process.env.CEZEOS_DATA_DIR||'data');
 const [command,...args]=process.argv.slice(2);
 const usage='node operator.mjs backup <file> | set-triumvirs @aqua_nick1 @aqua_nick2 @aqua_nick3 |\n'+
-  '  purge-demo [--apply --backup <file>] [--detach-posts]';
-if (!['backup','set-triumvirs','purge-demo'].includes(command)) {
+  '  purge-demo [--apply --backup <file>] [--detach-posts] |\n'+
+  '  czo-adjust <passport> <delta> <reason> <idempotency-key> | czo-audit <passport> |\n'+
+  '  premium-set <passport> <expires-unix-ms|revoke> <reason> <idempotency-key> |\n'+
+  '  ace-pending | ace-reports | ace-inspect <id> <file> | ace-review <id> <published|rejected>';
+if (!['backup','set-triumvirs','purge-demo','czo-adjust','czo-audit','premium-set','ace-pending','ace-reports','ace-inspect','ace-review'].includes(command)) {
   console.error(usage);
   process.exit(2);
 }
@@ -41,6 +46,31 @@ try {
   if (command==='backup') {
     if (args.length!==1) throw new Error('Укажите путь для резервной копии.');
     console.log(await snapshot(args[0]));
+  } else if (command.startsWith('ace-')) {
+    const catalog=createAceCatalog(db);
+    if (command==='ace-pending' && args.length===0) console.log(JSON.stringify(catalog.pending()));
+    else if (command==='ace-reports' && args.length===0) console.log(JSON.stringify(catalog.reports()));
+    else if (command==='ace-inspect' && args.length===2) {
+      const file=catalog.package(args[0],true);
+      if (!file) throw new Error('Тема не найдена.');
+      writeFileSync(resolve(args[1]),file,{flag:'wx'});
+    } else if (command==='ace-review' && args.length===2) {
+      console.log(JSON.stringify(catalog.review(...args)));
+    } else throw new Error(usage);
+  } else if (command==='premium-set') {
+    if (args.length!==4 || !/^(?:revoke|[0-9]{1,16})$/.test(args[1])) throw new Error(usage);
+    const [accountRef,expiry,reason,idempotencyKey]=args;
+    console.log(JSON.stringify(createCzo(db).setPremium({accountRef,until:expiry==='revoke'?null:Number(expiry),reason,idempotencyKey})));
+  } else if (command==='czo-adjust' || command==='czo-audit') {
+    const ledger=createCzo(db);
+    if (command==='czo-audit' && args.length===1) {
+      const result=ledger.reconcile(args[0]);
+      console.log(JSON.stringify(result));
+      if (!result.consistent) process.exitCode=1;
+    } else if (command==='czo-adjust' && args.length===4 && /^-?[0-9]+$/.test(args[1])) {
+      const [accountRef,delta,reason,idempotencyKey]=args;
+      console.log(JSON.stringify(ledger.apply({accountRef,delta:Number(delta),reason,idempotencyKey})));
+    } else throw new Error(usage);
   } else if (command==='purge-demo') {
     const known=new Set(['--apply','--backup','--detach-posts']);
     const unknown=args.filter((value,index)=>!known.has(value) && args[index-1]!=='--backup');

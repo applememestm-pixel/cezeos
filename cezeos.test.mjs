@@ -43,8 +43,39 @@ async function asUser(name) {
   return { user: (await response.json()).profile, cookie: response.headers.get('set-cookie').split(';')[0] };
 }
 
+test('CeZeOs ID returns the current account and requires a valid session', async () => {
+  const first = await asUser('Первый аккаунт ID');
+  const second = await asUser('Второй аккаунт ID');
+  await call('api/account/id', { status: 401 });
+  for (const { user, cookie } of [first, second]) {
+    const response = await call('api/account/id', { cookie });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), { id: user.id });
+  }
+  const { user, cookie } = first;
+  await call('api/profiles/' + user.id, { method: 'PATCH', cookie, data: { name: 'Новое имя' } });
+  assert.deepEqual(await (await call('api/account/id', { cookie })).json(), { id: user.id });
+  await call('api/session', { method: 'DELETE', cookie, data: {} });
+  await call('api/account/id', { cookie, status: 401 });
+});
+
+test('the main page promotes CeZeOs and links to the social app', async () => {
+  const home = await (await call('')).text();
+  assert.match(home, /Место для вашего творчества/);
+  assert.match(home, /href="\/socials#feed"/);
+  assert.match(home, /href="\/socials#register"/);
+  assert.match(home, /id="projects"/);
+  assert.match(home, /src="\/home\.js"/);
+  for (const route of ['socials', 'socials/']) {
+    const app = await (await call(route)).text();
+    assert.match(app, /src="\/app\.js"/);
+  }
+  const manifest = await (await call('manifest.webmanifest')).json();
+  assert.equal(manifest.start_url, '/socials');
+  assert.equal(manifest.id, '/');
+});
+
 test('shell, demo sessions, media visibility, friends, reactions, and comments', async () => {
-  assert.match(await (await call('')).text(), /CeZeOs/);
   const seeded = await (await call('api/posts')).json();
   assert.equal(seeded.length, 3);
   for (const asset of ['assets/after-rain.png', 'assets/between-stations.wav', 'manifest.webmanifest']) {

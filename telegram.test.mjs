@@ -44,8 +44,8 @@ test('Telegram sign-in binds a one-time authorization code to its browser and va
     return result;
   }
 
-  async function start() {
-    const data = await request('/api/auth/telegram/start');
+  async function start(query = '') {
+    const data = await request('/api/auth/telegram/start' + query);
     exchange = new URL(data.Location);
     assert.equal(exchange.origin, 'https://oauth.telegram.org');
     assert.equal(exchange.searchParams.get('code_challenge_method'), 'S256');
@@ -58,17 +58,24 @@ test('Telegram sign-in binds a one-time authorization code to its browser and va
   }
 
   const first = await start();
-  assert.equal((await request(first.path, 'cezeos_telegram=' + 'a'.repeat(43))).Location, '/?auth=failed#login');
+  assert.equal((await request(first.path, 'cezeos_telegram=' + 'a'.repeat(43))).Location, '/socials?auth=failed#login');
   assert.equal(fetch.mock.callCount(), 0);
   const success = await request(first.path, first.cookie);
-  assert.equal(success.Location, '/#feed');
+  assert.equal(success.Location, '/socials#feed');
   assert.equal(success['Set-Cookie'][1], 'cezeos=test-session; Secure');
   assert.deepEqual(seen, [{ subject:'stable-subject', name:'Автор' }]);
-  assert.equal((await request(first.path, first.cookie)).Location, '/?auth=failed#login');
+  assert.equal((await request(first.path, first.cookie)).Location, '/socials?auth=failed#login');
   assert.equal(fetch.mock.callCount(), 2);
+
+  const santa = await start('?next=%2Fsanta');
+  assert.equal((await request(santa.path, santa.cookie)).Location, '/santa');
+  const external = await start('?next=https%3A%2F%2Fexample.test');
+  assert.equal((await request(external.path, external.cookie)).Location, '/socials#feed');
+  const cancelled = await start('?next=%2Fsanta');
+  assert.equal((await request(cancelled.path.replace('code=valid-code', 'error=access_denied'), cancelled.cookie)).Location, '/santa?auth=cancelled');
 
   validNonce = false;
   const next = await start();
-  assert.equal((await request(next.path, next.cookie)).Location, '/?auth=failed#login');
-  assert.equal(seen.length, 1);
+  assert.equal((await request(next.path, next.cookie)).Location, '/socials?auth=failed#login');
+  assert.equal(seen.length, 3);
 });

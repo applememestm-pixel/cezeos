@@ -6,6 +6,8 @@
 // транзакции и только добавляет объекты: таблицы и данные не удаляются.
 // Перед обновлением production update.mjs уже делает снимок базы.
 
+import { createHash } from 'node:crypto';
+
 export const migrations = [
   {
     version: 1,
@@ -157,6 +159,181 @@ export const migrations = [
       );
       CREATE INDEX blocks_target ON blocks (target);
     `
+  },
+  {
+    version: 8,
+    name: 'passports',
+    up: `
+      CREATE TABLE passports (
+        id TEXT PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT NOT NULL,
+        name TEXT NOT NULL, bio TEXT NOT NULL, public INTEGER NOT NULL CHECK (public IN (0, 1)),
+        created INTEGER NOT NULL, UNIQUE(issuer, subject)
+      );
+    `
+  },
+  {
+    version: 9,
+    name: 'czo-ledger',
+    up: `
+      CREATE TABLE czo_operations (
+        sequence INTEGER PRIMARY KEY,
+        operation_id TEXT NOT NULL UNIQUE,
+        account_ref TEXT NOT NULL REFERENCES passports(id),
+        delta INTEGER NOT NULL CHECK (delta BETWEEN -9007199254740991 AND 9007199254740991 AND delta <> 0),
+        reason TEXT NOT NULL,
+        timestamp INTEGER NOT NULL,
+        idempotency_key TEXT NOT NULL,
+        balance INTEGER NOT NULL CHECK (balance BETWEEN 0 AND 9007199254740991),
+        UNIQUE (account_ref, idempotency_key)
+      ) STRICT;
+      CREATE INDEX czo_account_sequence ON czo_operations (account_ref, sequence DESC);
+      CREATE INDEX czo_account_earnings ON czo_operations (account_ref, timestamp) WHERE delta > 0;
+    `
+  },
+  {
+    version: 10,
+    name: 'ace-catalog',
+    up: `
+      CREATE TABLE ace_catalog (
+        id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES profiles(id),
+        name TEXT NOT NULL, author TEXT NOT NULL, category TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'published', 'rejected')),
+        created INTEGER NOT NULL, package BLOB NOT NULL
+      ) STRICT;
+      CREATE INDEX ace_catalog_owner ON ace_catalog (owner, created DESC);
+      CREATE INDEX ace_catalog_status ON ace_catalog (status, created DESC);
+    `
+  },
+  {
+    version: 11,
+    name: 'ace-catalog-feedback',
+    up: `
+      CREATE TABLE ace_catalog_feedback (
+        theme TEXT NOT NULL REFERENCES ace_catalog(id) ON DELETE CASCADE,
+        member TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        favorite INTEGER NOT NULL DEFAULT 0 CHECK (favorite IN (0,1)),
+        rating INTEGER CHECK (rating BETWEEN 1 AND 5),
+        PRIMARY KEY (theme, member)
+      ) STRICT;
+      CREATE INDEX ace_catalog_feedback_member ON ace_catalog_feedback (member, favorite);
+      CREATE TABLE ace_catalog_reports (
+        theme TEXT NOT NULL REFERENCES ace_catalog(id) ON DELETE CASCADE,
+        member TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        reason TEXT NOT NULL, created INTEGER NOT NULL,
+        PRIMARY KEY (theme, member)
+      ) STRICT;
+    `
+  },
+  {
+    version: 12,
+    name: 'ace-catalog-releases',
+    up: `
+      CREATE TABLE ace_catalog_releases (
+        id TEXT PRIMARY KEY, theme TEXT NOT NULL REFERENCES ace_catalog(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL CHECK (version BETWEEN 2 AND 20),
+        name TEXT NOT NULL, notes TEXT NOT NULL, created INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'published', 'rejected')),
+        package BLOB NOT NULL, UNIQUE (theme, version)
+      ) STRICT;
+      CREATE UNIQUE INDEX ace_release_one_pending ON ace_catalog_releases(theme) WHERE status='pending';
+      CREATE INDEX ace_release_moderation ON ace_catalog_releases(status, created);
+      CREATE TABLE ace_catalog_subscriptions (
+        theme TEXT NOT NULL REFERENCES ace_catalog(id) ON DELETE CASCADE,
+        member TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        seen_version INTEGER NOT NULL CHECK (seen_version BETWEEN 1 AND 20),
+        PRIMARY KEY (theme, member)
+      ) STRICT;
+      CREATE INDEX ace_subscription_member ON ace_catalog_subscriptions(member, theme);
+    `
+  },
+  {
+    version: 13,
+    name: 'ace-sync',
+    up: `
+      CREATE TABLE ace_sync (
+        member TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+        revision TEXT NOT NULL, envelope TEXT, changed INTEGER NOT NULL
+      ) STRICT;
+    `
+  },
+  {
+    version: 14,
+    name: 'czo-cosmetics',
+    up: `
+      CREATE TABLE czo_entitlements (
+        account_ref TEXT NOT NULL REFERENCES passports(id), sku TEXT NOT NULL,
+        operation_id TEXT NOT NULL UNIQUE REFERENCES czo_operations(operation_id),
+        granted INTEGER NOT NULL, PRIMARY KEY (account_ref, sku)
+      ) STRICT;
+      CREATE TABLE czo_cosmetic_choices (
+        account_ref TEXT NOT NULL REFERENCES passports(id), slot TEXT NOT NULL, sku TEXT NOT NULL,
+        PRIMARY KEY (account_ref, slot),
+        FOREIGN KEY (account_ref, sku) REFERENCES czo_entitlements(account_ref, sku) ON DELETE CASCADE
+      ) STRICT;
+    `
+  },
+  {
+    version: 15,
+    name: 'ace-page-themes',
+    up: `
+      CREATE TABLE ace_profile_themes (
+        subject TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+        theme TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE ace_group_themes (
+        subject TEXT PRIMARY KEY REFERENCES groups(id) ON DELETE CASCADE,
+        theme TEXT NOT NULL
+      ) STRICT;
+    `
+  },
+  {
+    version: 16,
+    name: 'passport-premium',
+    up: `
+      CREATE TABLE passport_premium_operations (
+        sequence INTEGER PRIMARY KEY, operation_id TEXT NOT NULL UNIQUE,
+        account_ref TEXT NOT NULL REFERENCES passports(id), premium_until INTEGER,
+        reason TEXT NOT NULL, created INTEGER NOT NULL, idempotency_key TEXT NOT NULL,
+        UNIQUE (account_ref, idempotency_key),
+        CHECK (premium_until IS NULL OR premium_until > created)
+      ) STRICT;
+      CREATE INDEX passport_premium_latest ON passport_premium_operations(account_ref, sequence DESC);
+    `
+  },
+  {
+    version: 17,
+    name: 'public-ace-packages',
+    up: `
+      CREATE TABLE ace_public_packages (
+        hash TEXT PRIMARY KEY, bytes BLOB NOT NULL CHECK (length(bytes) > 0)
+      ) STRICT;
+      ALTER TABLE ace_catalog ADD COLUMN package_hash TEXT REFERENCES ace_public_packages(hash);
+      ALTER TABLE ace_catalog_releases ADD COLUMN package_hash TEXT REFERENCES ace_public_packages(hash);
+      INSERT OR IGNORE INTO ace_public_packages (hash,bytes)
+        SELECT ace_package_hash(package),package FROM ace_catalog WHERE status='published' AND length(package)>0;
+      INSERT OR IGNORE INTO ace_public_packages (hash,bytes)
+        SELECT ace_package_hash(r.package), r.package FROM ace_catalog_releases r
+        JOIN ace_catalog t ON t.id=r.theme WHERE r.status='published' AND t.status='published' AND length(r.package)>0;
+      UPDATE ace_catalog SET package_hash=ace_package_hash(package), package=X''
+        WHERE status='published' AND length(package)>0;
+      UPDATE ace_catalog_releases SET package_hash=ace_package_hash(package), package=X''
+        WHERE status='published' AND length(package)>0
+          AND EXISTS (SELECT 1 FROM ace_catalog WHERE id=theme AND status='published');
+    `
+  },
+  {
+    version: 18,
+    name: 'filateron-host-enrollment',
+    up: `
+      CREATE TABLE filateron_host_enrollment (
+        origin TEXT PRIMARY KEY,
+        passport_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        nonce TEXT,
+        expires INTEGER NOT NULL,
+        linked INTEGER NOT NULL CHECK (linked IN (0,1))
+      ) STRICT;
+    `
   }
 ];
 
@@ -175,6 +352,7 @@ export function pendingMigrations(db) {
 }
 
 export function migrate(db, log = () => {}) {
+  db.function('ace_package_hash', { deterministic: true }, bytes => createHash('sha256').update(bytes).digest('hex'));
   const applied = [];
   for (const migration of pendingMigrations(db)) {
     db.exec('BEGIN IMMEDIATE');

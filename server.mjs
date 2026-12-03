@@ -10,8 +10,15 @@ import { createGovernance } from './governance.mjs';
 import { createEcosystem } from './ecosystem.mjs';
 import { createAccess, decodeCursor, encodeCursor } from './lib/access.mjs';
 import { createPosts } from './lib/posts.mjs';
+import { createFilateronShare } from './lib/filateron-share.mjs';
 import { createMedia } from './lib/media.mjs';
 import { createBoards } from './lib/boards.mjs';
+import { createAcePages } from './lib/ace-pages.mjs';
+import { createAceSync, aceSyncLimit } from './lib/ace-sync.mjs';
+import { createAceCatalog, packageLimit } from './lib/ace-catalog.mjs';
+import { createCzo } from './lib/czo.mjs';
+import { createPassports } from './lib/passports.mjs';
+import { createLive } from './lib/live.mjs';
 import { createSocial } from './lib/social.mjs';
 import { createAddressing, createLimiter, limitClass } from './lib/limits.mjs';
 import { assertDemoStartupSafe, demoRequested, demoRequestAllowed } from './demo.mjs';
@@ -30,6 +37,7 @@ const assets = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp',
   '.svg': 'image/svg+xml', '.wav': 'audio/wav', '.json': 'application/json',
+  '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8',
   '.webmanifest': 'application/manifest+json'
 };
 
@@ -43,6 +51,15 @@ if (governanceRegion && (governanceHome || !region.hasPeer(governanceRegion))) {
 }
 const governance = governanceHome ? createGovernance(db,process.env.CEZEOS_AQUAMARINE_ISSUER) : null;
 const ecosystem = createEcosystem(db, region, process.env, governance?.claim);
+const passports = createPassports(db, {
+  origin: process.env.CEZEOS_ID_ORIGIN, regionOrigin: region.descriptor.origin,
+  aquamarineIssuer: ecosystem.view().issuer, problem
+});
+const czo = createCzo(db);
+const filateronShare = createFilateronShare({env:process.env,regionOrigin:region.descriptor.origin,passports,db});
+const aceCatalog = createAceCatalog(db);
+const aceSync = createAceSync(db);
+const acePages = createAcePages(db);
 const release = JSON.parse(readFileSync(new URL('./package.json', import.meta.url))).version;
 const androidCertificates = (process.env.CEZEOS_ANDROID_SHA256 || '').split(',').map(value=>value.trim().toUpperCase()).filter(Boolean);
 if (androidCertificates.some(value=>!/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(value))) throw new Error('Некорректный SHA-256 сертификата Android.');
@@ -82,6 +99,8 @@ async function payload(req, limit = 64 * 1024) {
     throw problem(400, 'Некорректный формат запроса.');
   }
 }
+
+const live = createLive({ problem, clean, env: process.env });
 
 function transaction(action) {
   db.exec('BEGIN IMMEDIATE');
@@ -136,7 +155,7 @@ const { canRead, getGroup, membership, friendship } = access;
 const clientAddress = createAddressing(process.env);
 const takeToken = createLimiter();
 const media = createMedia(db, data);
-const posts = createPosts(db, { access, media });
+const posts = createPosts(db, { access, media, filateronShare });
 const boards = createBoards(db, { posts, access });
 const social = createSocial(db, { posts, access });
 // Неопубликованные загрузки старше часа удаляются.
@@ -220,6 +239,11 @@ async function api(req, res, url) {
     if (!(resource === 'uploads' && method === 'PUT') && !req.headers['content-type']?.startsWith('application/json')) throw problem(415, 'Ожидается JSON.');
   }
 
+
+  if (resource === 'live' && path.length <= 3) {
+    const input = method === 'POST' ? await payload(req) : {};
+    return json(res, live({ method, id, action, member, input, ticket: input.ticket }));
+  }
   if (method === 'GET' && resource === 'regions' && path.length <= 2) {
     if (!id) return json(res, await region.list());
     const remote = await region.feed(id);
@@ -250,6 +274,97 @@ async function api(req, res, url) {
       if (id==='vote' && action) return json(res,transaction(()=>governance.vote(member,'case',action,input.approve)));
     }
   }
+  if (resource === 'ace-sync' && !id && path.length === 1) {
+    needMember(member);
+    if (method === 'GET') return json(res, aceSync.get(member));
+    if (method === 'PUT' || method === 'DELETE') {
+      const input = await payload(req, method === 'PUT' ? aceSyncLimit : 1024);
+      if (method === 'PUT' && !input.encrypted) throw problem(400, 'Требуется зашифрованный пакет оформления.');
+      return json(res, aceSync.set(member, input.revision, method === 'DELETE' ? null : input.encrypted));
+    }
+  }
+  if (resource === 'ace-catalog' && path.length <= 3) {
+    if (!id && method === 'GET') return json(res, aceCatalog.list(
+      clean(url.searchParams.get('q'), 100), clean(url.searchParams.get('category'), 32),
+      member, url.searchParams.get('favorites') === '1', url.searchParams.get('sort') ?? 'new',
+      clean(url.searchParams.get('author'), 80), url.searchParams.get('updates') === '1'));
+    if (id && action === 'history' && method === 'GET') return json(res, aceCatalog.history(id));
+    if (id && action === 'releases' && method === 'POST') {
+      needMember(member);
+      if (!passports.own(member, publicOrigin).eligible) throw problem(403, 'Подтвердите аккаунт Aquamarine на официальном сервере.');
+      const input = await payload(req, Math.ceil(packageLimit / 3) * 4 + 8192);
+      return json(res, await aceCatalog.submitRelease(id, member, input), 201);
+    }
+    if (id && action && method === 'POST') {
+      needMember(member);
+      const input = await payload(req, 2048);
+      return json(res, aceCatalog.feedback(id, member, action, input.value));
+    }
+    if (id === 'mine' && !action && method === 'GET') {
+      needMember(member);
+      return json(res, aceCatalog.owned(member));
+    }
+    if (id && !action && method === 'GET') {
+      const versionParam = url.searchParams.get('version');
+      if (versionParam !== null && !/^(?:[1-9]|1[0-9]|20)$/.test(versionParam)) throw problem(400, 'Некорректная версия темы.');
+      const file = aceCatalog.package(id, false, versionParam === null ? undefined : Number(versionParam));
+      if (!file) throw problem(404, 'Тема недоступна.');
+      res.writeHead(200, {
+        'Content-Type': 'application/zip',
+        'Content-Length': file.length,
+        'Content-Disposition': 'attachment; filename="theme.aqtheme"',
+        'Cache-Control': 'no-store'
+      });
+      return res.end(file);
+    }
+    if (!id && method === 'POST') {
+      needMember(member);
+      if (!passports.own(member, publicOrigin).eligible) throw problem(403, 'Подтвердите аккаунт Aquamarine на официальном сервере.');
+      const input = await payload(req, Math.ceil(packageLimit / 3) * 4 + 1024);
+      return json(res, await aceCatalog.submit(member, profile(member).name, input), 201);
+    }
+  }
+  if (resource === 'ace-entitlements' && !id && path.length === 1 && method === 'POST') {
+    const input = await payload(req, 12288);
+    const subject = ecosystem.entitlementSubject(input.proof, publicOrigin);
+    const account = subject.member ? passports.own(subject.member, publicOrigin).passport : null;
+    const rights = account ? czo.entitlementSnapshot(account.id) : { owned: [], frame: null };
+    return json(res, region.cosmeticGrant({
+      iss: publicOrigin, aud: subject.audience, sub: subject.subject, nonce: subject.nonce,
+      scope: subject.scope, exp: Date.now() + 30000, linked: Boolean(account), ...rights,
+      ...(subject.scope === 'ace.entitlements.read' && { premiumUntil: account ? czo.premiumUntil(account.id) : null })
+    }));
+  }
+  if (resource === 'cosmetics' && path.length <= 2) {
+    needMember(member);
+    const passport = passports.own(member, publicOrigin).passport;
+    if (!passport) throw problem(403, 'Сначала выпустите паспорт CeZeOs ID.');
+    if (!id && method === 'GET') return json(res, czo.cosmetics(passport.id));
+    if (method === 'POST' && ['purchase', 'equip'].includes(id)) {
+      const input = await payload(req, 2048);
+      const current = passports.own(member, publicOrigin).passport;
+      if (!current || current.id !== passport.id) throw problem(403, 'Паспорт недоступен.');
+      return json(res, czo[id](current.id, input.sku));
+    }
+  }
+  if (resource === 'passports' && path.length <= 2) {
+    if (!id && method === 'GET') {
+      const own = passports.own(member, publicOrigin);
+      return json(res, own.passport ? { ...own, czo: czo.balance(own.passport.id), premiumUntil: czo.premiumUntil(own.passport.id),
+        ...(filateronShare && { filateronHosts: filateronShare.enrollmentHosts(member, publicOrigin) }) } : own);
+    }
+    if (!id && method === 'POST') {
+      needMember(member);
+      const input = await payload(req);
+      return json(res, transaction(() => passports.save(member, publicOrigin, input)));
+    }
+    if (id && method === 'GET') {
+      const passport = passports.get(id, publicOrigin);
+      if (!passport) throw problem(404, 'Паспорт недоступен.');
+      const frame = czo.passportFrame(passport.id);
+      return json(res, frame ? { ...passport, frame } : passport);
+    }
+  }
   if (resource==='ecosystem' && id==='aquamarine') {
     if (!action && method==='GET') return json(res,ecosystem.view(member));
     if (method==='POST') {
@@ -257,13 +372,73 @@ async function api(req, res, url) {
       const input=await payload(req);
       if (action==='start') return json(res,ecosystem.start(member));
       if (action==='finish') return json(res,transaction(()=>ecosystem.finish(member,input.proof)));
-      if (action==='unlink') return json(res,transaction(()=>ecosystem.unlink(member)));
+      if (action==='unlink') return json(res,transaction(()=>{
+        passports.hideFor(member);
+        return ecosystem.unlink(member);
+      }));
       if (action==='grant') return json(res,ecosystem.grant(member,input.challenge));
     }
   }
+  if (resource === 'ecosystem-v1' && id === 'profile-copy' && path.length === 3 && method === 'POST') {
+    needMember(member);
+    const input = await payload(req, 12288);
+    if (action === 'start') return json(res, ecosystem.startProfileCopy(member));
+    if (action === 'preview') return json(res, ecosystem.previewProfileCopy(member, input.proof));
+    if (action === 'apply') return json(res, transaction(() => ecosystem.applyProfileCopy(member, input.proof, input.fields)));
+  }
+  if (resource === 'ecosystem-v1' && id === 'community' && path.length >= 3 && path.length <= 4) {
+    needMember(member);
+    if (path.length === 3 && method === 'GET') return json(res, ecosystem.communityBinding(member, action));
+    if (path.length === 3 && method === 'DELETE') {
+      return json(res, transaction(() => ecosystem.removeCommunityBinding(member, action)));
+    }
+    if (path.length === 4 && method === 'POST') {
+      const input = await payload(req, 12288);
+      if (path[3] === 'start') return json(res, transaction(() => ecosystem.startCommunityBinding(member, action, input.community)));
+      if (path[3] === 'finish') return json(res, transaction(() => ecosystem.finishCommunityBinding(member, action, input.proof)));
+      if (path[3] === 'crosspost') return json(res, ecosystem.prepareCrosspost(member, action));
+    }
+  }
+  if (resource === 'ecosystem-v1' && id === 'crosspost' && path.length === 2 && method === 'POST') {
+    const input = await payload(req, 32768);
+    const result = transaction(() => ecosystem.publishCrosspost(input.proof, input.body, publicOrigin, posts.createCrosspost));
+    return json(res, result, result.created ? 201 : 200);
+  }
+  if (resource === 'filateron-hosts' && path.length <= 2) {
+    needMember(member);
+    if (!filateronShare) throw problem(404, 'Filateron пока не подключён.');
+    if (method === 'GET' && !id) return json(res, filateronShare.enrollmentHosts(member, publicOrigin));
+    if (method === 'POST' && ['challenge', 'connect'].includes(id)) {
+      const input = await payload(req, 4096);
+      if (id === 'challenge') return json(res, { challenge: filateronShare.startEnrollment(member, publicOrigin, input.origin) });
+      return json(res, filateronShare.completeEnrollment(member, publicOrigin, input.origin, input.signature));
+    }
+  }
+  if (resource === 'ecosystem-v1' && id === 'share' && path.length === 2 && method === 'POST') {
+    needMember(member);
+    if (!filateronShare) throw problem(503, 'Filateron Share пока не подключён.');
+    return json(res, filateronShare(member, publicOrigin, await payload(req, 8192)));
+  }
+  if (resource === 'ecosystem-v1' && id === 'share' && action === 'verify' && path.length === 3 && method === 'POST') {
+    if (!filateronShare) throw problem(503, 'Filateron Share пока не подключён.');
+    const input = await payload(req, 12288);
+    const subject = ecosystem.shareSubject(input.request, publicOrigin);
+    if (!subject.member) throw problem(403, 'Сначала подключите CeZeOs ID.');
+    const share = filateronShare(subject.member, publicOrigin, { proof: input.proof });
+    const proof = region.shareReceipt({ iss: publicOrigin, aud: subject.audience, sub: subject.subject,
+      nonce: subject.nonce, scope: subject.scope, exp: Date.now() + 30000, url: share.url, resourceId: share.resourceId });
+    return json(res, { proof });
+  }
 
+  if (resource === 'account' && id === 'id' && path.length === 2 && method === 'GET') {
+    needMember(member);
+    return json(res, { id: member });
+  }
   if (resource === 'session' && !id && method === 'GET') {
-    return json(res, { profile: member ? profile(member) : null, providers: { telegram: Boolean(providerOrigin), aquamarine: false, demo } });
+    return json(res, { profile: member ? profile(member) : null, providers: {
+      telegram: Boolean(providerOrigin), aquamarine: false, demo,
+      ...(filateronShare && publicOrigin === region.descriptor.origin && { filateronShare: true })
+    } });
   }
   if (resource === 'session' && id === 'demo' && method === 'POST') {
     if (!demo) throw problem(404, 'Деморежим доступен только локально.');
@@ -288,6 +463,15 @@ async function api(req, res, url) {
   if (resource === 'uploads' && !id && method === 'PUT') {
     needMember(member);
     return json(res, await media.receive(req, member, Object.fromEntries(url.searchParams)), 201);
+  }
+  if (resource === 'uploads' && id && method === 'DELETE') {
+    needMember(member);
+    // Только свой неопубликованный файл, на который ничто не ссылается.
+    const gone = db.prepare(`DELETE FROM post_media WHERE id = ? AND owner = ? AND post IS NULL
+      AND id NOT IN (SELECT avatar FROM profiles WHERE avatar IS NOT NULL) AND id NOT IN (SELECT cover FROM profiles WHERE cover IS NOT NULL)`).run(id, member).changes;
+    if (!gone) throw problem(404, 'Файл не найден.');
+    await media.removeFiles([id]);
+    return json(res, { ok: true });
   }
   if (resource === 'm' && id && ['GET', 'HEAD'].includes(method)) {
     const row = db.prepare('SELECT * FROM post_media WHERE id = ?').get(id);
@@ -338,7 +522,7 @@ async function api(req, res, url) {
   }
   if (resource === 'posts' && !id && method === 'POST') {
     needMember(member);
-    return json(res, await posts.create(member, await payload(req, legacyBody)), 201);
+    return json(res, await posts.create(member, await payload(req, legacyBody), publicOrigin), 201);
   }
   if (resource === 'comments' && id && method === 'DELETE') {
     needMember(member);
@@ -433,7 +617,16 @@ async function api(req, res, url) {
   if (resource === 'profiles' && id) {
     const target = social.view(id, member);
     if (!target) throw problem(404, 'Профиль не найден.');
-    if (!action && method === 'GET') return json(res, target);
+    if (!action && method === 'GET') {
+      const theme = acePages.get('profile', id);
+      return json(res, { ...target, passportId: passports.profileId(id, publicOrigin), ...(theme && { aceTheme: theme }) });
+    }
+    if (action === 'appearance' && method === 'PUT' && path.length === 3) {
+      needMember(member);
+      if (id !== member) throw problem(403, 'Оформление может менять только владелец профиля.');
+      const input = await payload(req, 8192);
+      return json(res, acePages.set('profile', id, input.theme));
+    }
     if (['followers', 'following'].includes(action) && method === 'GET') {
       const page = social.people(id, action, member, Object.fromEntries(['cursor', 'limit'].map(name => [name, url.searchParams.get(name) || ''])));
       if (page.next) res.setHeader('X-Next-Cursor', page.next);
@@ -479,7 +672,17 @@ async function api(req, res, url) {
   if (resource === 'groups' && id) {
     const group = getGroup(id);
     if (!group) throw problem(404, 'Сообщество не найдено.');
-    if (!action && method === 'GET') return json(res, groupSummary(group, member));
+    if (!action && method === 'GET') {
+      const summary = groupSummary(group, member);
+      const theme = !group.closed || summary.membership === 'member' || member === group.owner ? acePages.get('group', id) : null;
+      return json(res, theme ? { ...summary, aceTheme: theme } : summary);
+    }
+    if (action === 'appearance' && method === 'PUT' && path.length === 3) {
+      needMember(member);
+      if (member !== group.owner) throw problem(403, 'Оформление может менять только владелец сообщества.');
+      const input = await payload(req, 8192);
+      return json(res, acePages.set('group', id, input.theme));
+    }
     if (action === 'join' && method === 'POST') {
       needMember(member);
       const input = await payload(req);
@@ -534,7 +737,8 @@ async function api(req, res, url) {
 
 function staticFile(req, res, url) {
   if (!['GET', 'HEAD'].includes(req.method)) throw problem(405, 'Метод не поддерживается.');
-  const path = resolve(root, '.' + (url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)));
+  const path = resolve(root, '.' + (url.pathname === '/' || /^\/socials\/?$/.test(url.pathname)
+    ? '/index.html' : decodeURIComponent(url.pathname)));
   if (!path.startsWith(resolve(root) + sep)) throw problem(404, 'Страница не найдена.');
   const mime = assets[extname(path)];
   const stat = statSync(path, { throwIfNoEntry: false });
@@ -548,7 +752,7 @@ const requestedPort = Number(process.env.CEZEOS_PORT || 4173);
 const server = createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; media-src 'self' blob:" + (filateronShare ? " " + filateronShare.origins.join(" ") : "") + "; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
   try {
     if (!loopbackHost.test(req.headers.host || '') && req.headers.host !== region.host) throw problem(403, 'Используйте адрес этого Региона.');
     const url = new URL(req.url, 'http://localhost');

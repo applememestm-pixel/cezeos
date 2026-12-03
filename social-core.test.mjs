@@ -39,7 +39,7 @@ test('sniff recognises formats by content, not by name or declared type', () => 
 test('uploads: type is verified by content, sizes are limited, staged files are private to the owner', async () => {
   const s = await start();
   try {
-    const { user, upload, raw } = client(s.url);
+    const { call, user, upload, raw } = client(s.url);
     const a = await user('Автор'), b = await user('Другой');
     const ok = await upload(a.cookie, samples.png(), { type: 'image/png', name: 'кадр.png' });
     assert.equal(ok.status, 201);
@@ -56,6 +56,10 @@ test('uploads: type is verified by content, sizes are limited, staged files are 
     assert.equal(media(s.directory).length, 2, 'rejected uploads leave no files behind');
     assert.equal((await raw(a.cookie, 'api/m/' + ok.data.id)).status, 200, 'owner can preview a staged file');
     assert.equal((await raw(b.cookie, 'api/m/' + ok.data.id)).status, 404, 'others cannot');
+    assert.equal((await call(b.cookie, 'uploads/' + ok.data.id, 'DELETE', {})).status, 404, 'others cannot delete it');
+    const spare = (await upload(a.cookie, samples.png(11), { type: 'image/png' })).data.id;
+    assert.equal((await call(a.cookie, 'uploads/' + spare, 'DELETE', {})).status, 200);
+    assert.equal(media(s.directory).length, 2, 'deleted upload removed from disk');
     assert.equal((await raw(undefined, 'api/m/' + ok.data.id)).status, 404);
   } finally { await s.stop(); }
 });
@@ -523,4 +527,29 @@ test('unused uploads are swept; files never outlive their rows', async () => {
     assert.equal(existsSync(store.pathFor('aa-old')), false, 'expired file removed');
     assert.equal(existsSync(store.pathFor('cc-avatar')), true, 'a referenced avatar stays');
   } finally { db.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('ACE page appearance is owner-controlled and private group appearance stays with members', async () => {
+  const app = await start();
+  try {
+    const { call, user } = client(app.url);
+    const owner = await user('Владелец'), other = await user('Читатель');
+    const theme = { version: 1, tokens: { corners: 'square', palette: 'amber' }, layout: { radius: 5 } };
+    const profile = 'profiles/' + owner.id;
+    assert.equal((await call(other.cookie, profile + '/appearance', 'PUT', { theme })).status, 403);
+    assert.equal((await call(owner.cookie, profile + '/appearance', 'PUT', { theme })).status, 200);
+    assert.equal((await call(other.cookie, profile)).data.aceTheme.layout.radius, 5);
+    assert.equal((await call(owner.cookie, profile + '/appearance', 'PUT', {
+      theme: { ...theme, layout: { sidebar: 260 } }
+    })).status, 400);
+    assert.equal((await call(owner.cookie, profile + '/appearance', 'PUT', { theme: null })).status, 200);
+    assert.equal((await call(other.cookie, profile)).data.aceTheme, undefined);
+
+    const result = await call(owner.cookie, 'groups', 'POST', { name: 'Закрытая группа', closed: true });
+    const group = 'groups/' + result.data.id;
+    assert.equal((await call(owner.cookie, group + '/appearance', 'PUT', { theme })).status, 200);
+    assert.equal((await call(other.cookie, group)).data.aceTheme, undefined);
+    assert.equal((await call(other.cookie, group + '/appearance', 'PUT', { theme })).status, 403);
+    assert.equal((await call(owner.cookie, group)).data.aceTheme.tokens.palette, 'amber');
+  } finally { await app.stop(); }
 });
