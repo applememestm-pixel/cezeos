@@ -44,7 +44,11 @@ async function asUser(name) {
 }
 
 test('shell, demo sessions, media visibility, friends, reactions, and comments', async () => {
-  assert.match(await (await call('')).text(), /CeZeOs/);
+  const home = await (await call('')).text();
+  assert.match(home, /href="\/socials#feed"/);
+  assert.doesNotMatch(home, /after-rain\.png/);
+  assert.match(await (await call('socials')).text(), /src="\/app\.js"/);
+  await call('tokens.css');
   const seeded = await (await call('api/posts')).json();
   assert.equal(seeded.length, 3);
   for (const asset of ['assets/after-rain.png', 'assets/between-stations.wav', 'manifest.webmanifest']) {

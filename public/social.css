@@ -1,23 +1,3 @@
-:root { --hover: #242d26; --soft: #111612; --wash: #1b3021; }
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg: #f1f4f4;
-  --bar: #fbfcfc;
-  --surface: #fff;
-  --raised: #edf1f2;
-  --line: #d8dfe2;
-  --line-strong: #acb9be;
-  --text: #172326;
-  --muted: #526269;
-  --accent: #17684d;
-  --active: #dcefe7;
-  --gold: #8a6a14;
-  --danger: #b3342f;
-  --hover: #e5ecee;
-  --soft: #f3f6f6;
-  --wash: #dfece7;
-}
-
 /* Social Core: светлая тема, карточки вложений, репосты, галерея, просмотрщик,
    окна «Сохранить» и «Поделиться», композер, доски, профиль, анимации.
    Подключается после style.css. */
@@ -199,8 +179,8 @@ dialog.viewer[open] { display: grid; grid-template-columns: 56px minmax(0, 1fr) 
 .tabs::-webkit-scrollbar { display: none; }
 .tab { position: relative; padding: .62rem .95rem; border: 0; background: none; color: var(--muted); font-weight: 650; font-size: .9rem; white-space: nowrap; }
 .tab:hover { color: var(--text); }
-.tab[aria-selected="true"] { color: var(--text); }
-.tab[aria-selected="true"]::after { content: ""; position: absolute; left: .8rem; right: .8rem; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); }
+.tab[aria-current="page"] { color: var(--text); }
+.tab[aria-current="page"]::after { content: ""; position: absolute; left: .8rem; right: .8rem; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--accent); }
 .person-row { display: flex; align-items: center; gap: 10px; padding: .5rem .2rem; }
 .person-row > a { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
 .person-row .list-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -268,3 +248,15 @@ dialog[open]::backdrop { animation: fade-in .18s ease-out; }
 .comment-list { display: grid; gap: .6rem; }
 .comment-tools { display: flex; align-items: center; gap: .65rem; }
 .comment-tools button { background: none; border: 0; color: var(--muted); }
+
+.feed-controls { margin-bottom: 14px; }
+.feed-controls .timeline-tabs { margin-bottom: 0; }
+.feed-filters { display: grid; gap: .45rem; border-top: 1px solid var(--line); padding: .6rem .75rem; }
+.feed-filters .chips { flex-wrap: wrap; }
+.hero-content { position: relative; padding-top: 18px; }
+.hero-content .avatar { margin-top: 0; outline: none; }
+.hero.has-cover .hero-content { padding-top: 0; }
+.hero.has-cover .hero-content .avatar { margin-top: -25px; outline: 4px solid var(--surface); }
+.hero-bio { margin-top: .5rem; }
+.avatar.has-image { overflow: hidden; }
+.avatar.has-image img { width: 100%; height: 100%; object-fit: cover; }

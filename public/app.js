@@ -1,12 +1,12 @@
 import {icon} from './icons.js';
 import { choice } from './controls.js';
 import { postCard as renderPost, initGalleries } from './cards.js';
-import { openComposer } from './composer.js';
+import { openComposer, uploadFile, discardUpload } from './composer.js';
 import { openViewer } from './viewer.js';
-import { avatar, plural } from './ui.js';
+import { avatar, day, mediaUrl, plural } from './ui.js';
 const $=(selector)=>document.querySelector(selector);
 const main=$('#main'), dialog=$('#dialog'), content=$('#dialog-body'), warning=$('#dialog-error');
-const state={me:null, providers:{}, view:'welcome', id:'', mode:'all', filter:'', groups:[], posts:new Map(), comments:new Set(), commentNext:new Map(), renderToken:0};
+const state={me:null, providers:{}, view:'welcome', id:'', mode:'all', filter:'', scope:'', tab:'', groups:[], posts:new Map(), comments:new Set(), commentNext:new Map(), renderToken:0};
 const nav=[['feed','Лента','feed'],['people','Друзья','people'],['groups','Сообщества','groups'],
   ['boards','Коллекции','bookmark'],['audio','Музыка','music'],['video','Видео','video'],['photo','Фотографии','photo'],['wiki','Статьи и Wiki','book'],['regions','Регионы','globe'],['governance','Синклит','people'],['settings','Настройки','settings']];
 const kinds={photo:'Фото',audio:'Музыка',video:'Видео',article:'Статья'};
@@ -15,7 +15,7 @@ const boardVisibility=[['private','Только я'],['public','Публична
 const modes={all:'Все записи',social:'Подписки',groups:'Сообщества',work:'Произведения'};
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const uri=encodeURIComponent;
-const link=(view,id)=>'#'+view+(id?'/'+uri(id):'');
+const link=(view,id,tab)=>'#'+view+(id?'/'+uri(id):'')+(tab?'/'+uri(tab):'');
 const params=values=>new URLSearchParams(Object.entries(values).filter(([,v])=>v));
 const time=value=>new Intl.DateTimeFormat('ru',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}).format(value);
 const btn=(key,text,{symbol='',css='btn',data='',label=''}={})=>'<button type="button" class="'+css+'" data-action="'+key+'" '+data+(label?' aria-label="'+escape(label)+'"':'')+'>'+(symbol?icon(symbol,17):'')+escape(text)+'</button>';
@@ -127,13 +127,14 @@ function groupLink(group){
   return '<a class="list-item" href="'+link('group',group.id)+'">'+avatar(group)+'<div><div class="list-title">'+escape(group.name)+'</div><small class="muted">'+escape(group.closed?'Закрытое сообщество':group.bio)+'</small></div></a>';
 }
 function sidebar(){
-  $('#sidebar').innerHTML='<section class="panel side-card"><h2>Сообщества</h2>'+state.groups.slice(0,3).map(groupLink).join('')+
-    '<a href="#groups">Все сообщества</a></section><a class="panel side-wiki" href="#wiki">'+icon('book')+'<div><div class="list-title">Энциклопедия</div><small>История и проекты CeZeOs</small></div></a>';
+  const groups=state.groups.slice(0,3).map(groupLink).join('');
+  $('#sidebar').innerHTML=(groups?'<section class="panel side-card"><h2>Сообщества</h2>'+groups+
+    '<a href="#groups">Все сообщества</a></section>':'')+
+    '<a class="panel side-wiki" href="#wiki">'+icon('book')+'<div><div class="list-title">Статьи и Wiki</div><small>История и проекты CeZeOs</small></div></a>';
 }
 function composeCard(group=''){
   const data='data-group="'+escape(group)+'"';
-  return '<section class="panel composer"><div class="composer-line">'+avatar(state.me,'round')+btn('compose','Что нового?',{css:'composer-start',data})+
-    btn('compose','Новая запись',{css:'btn primary',symbol:'plus',data})+'</div><div class="composer-tools">'+
+  return '<section class="panel composer"><div class="composer-line">'+avatar(state.me,'round')+btn('compose','Написать публикацию',{css:'composer-start',data})+'</div><div class="composer-tools">'+
     [['photo','photo'],['audio','music'],['video','video'],['article','book']].map(([key,symbol])=>btn('compose',kinds[key],{css:'ghost',symbol,data:data+' data-kind="'+key+'"'})).join('')+'</div></section>';
 }
 function registerPosts(list){
@@ -156,13 +157,18 @@ function peopleList(people){
 const stack=html=>'<div class="stack">'+html+'</div>';
 const panel=html=>'<section class="panel panel-pad stack">'+html+'</section>';
 const row=html=>'<div class="row">'+html+'</div>';
-const hero=(subject,detail,controls)=>'<section class="panel hero"><div class="hero-banner"></div><div class="hero-content">'+avatar(subject,'big')+
-  '<h1>'+escape(subject.name)+'</h1>'+(subject.aquamarine?'<span class="ecosystem-badge">'+icon('check',16)+'Aquamarine</span>':'')+'<p class="muted small">'+escape(detail)+'</p><p class="preline">'+escape(subject.bio)+'</p>'+row(controls)+'</div></section>';
+function hero(subject,detail,controls,stats=''){
+  const cover=subject.cover?'<div class="hero-banner"><img src="'+escape(mediaUrl(subject.cover))+'" alt=""></div>':'';
+  return '<section class="panel hero'+(cover?' has-cover':'')+'">'+cover+'<div class="hero-content">'+avatar(subject,'big')+
+    '<h1>'+escape(subject.name)+'</h1>'+(subject.aquamarine?'<span class="ecosystem-badge">'+icon('check',16)+'Aquamarine</span>':'')+
+    '<p class="muted small">'+escape(detail)+'</p>'+(subject.bio?'<p class="preline hero-bio">'+escape(subject.bio)+'</p>':'')+
+    stats+row(controls)+'</div></section>';
+}
 function providerOption(key, name, symbol) {
   const mark=key==='aquamarine'?'<img src="/assets/aquamarine.png" width="22" height="22" alt="">':icon(symbol,22);
   const label='<span>'+name+'</span>';
   if(state.providers[key]) return '<a class="btn provider" href="/api/auth/'+key+'/start">'+mark+label+'</a>';
-  return '<button type="button" class="btn provider" disabled aria-label="'+name+' — требуется подключение">'+mark+label+'<span class="provider-note">Требуется подключение</span></button>';
+  return '<div class="provider provider-unavailable">'+mark+label+'<small>Недоступен</small></div>';
 }
 
 function welcome(page){
@@ -173,12 +179,8 @@ function welcome(page){
   const panelTitle=signIn?'Войти в CeZeOs':'Создать аккаунт';
   const switchPage=signIn?'register':'login';
   const switchLabel=signIn?'Создать аккаунт':'Войти';
-  return '<div class="welcome-layout">'+
-    '<section class="welcome-intro"><div class="welcome-emblem" aria-hidden="true"><span class="orbit orbit-inner"></span><span class="orbit orbit-outer"></span><img src="/assets/icon.svg" alt="" width="88" height="88"></div>'+
-    '<h1>Свобода искусства.<br><span>Свобода души.</span></h1>'+
-    '<p>CeZeOs — независимая сеть для людей, которые создают и сохраняют музыку, фотографии, видео и тексты.</p></section>'+
-    '<section class="panel welcome-account" aria-labelledby="entry-heading"><h2 id="entry-heading">'+panelTitle+'</h2>'+
-    '<p class="muted welcome-account-note">'+(signIn?'Выберите сервис, с которым связан ваш аккаунт.':'Выберите сервис для регистрации.')+'</p>'+
+  return '<div class="welcome-layout"><section class="panel welcome-account" aria-labelledby="entry-heading"><h1 id="entry-heading">'+panelTitle+'</h1>'+
+    '<p class="muted welcome-account-note">'+(signIn?'Используйте сервис, к которому привязан аккаунт.':'Выберите сервис для регистрации.')+'</p>'+
     (message?'<p class="form-error" role="alert">'+message+'</p>':'')+
     '<div class="providers">'+providerOption('aquamarine','Aquamarine','user')+providerOption('telegram','Telegram','telegram')+'</div>'+
     '<div class="welcome-other"><span>'+ (signIn?'Впервые здесь?':'Уже есть аккаунт?') +'</span> <a href="'+link(switchPage)+'">'+switchLabel+'</a></div>'+
@@ -202,7 +204,7 @@ async function view(page,id){
     return {list:page.data, html:postList(page.data)};
   };
   if(page==='feed'){
-    const result=await posts({mode:state.mode,kind:state.filter});
+    const result=await posts({mode:state.mode,kind:state.filter,scope:state.scope});
     const filters=[['','Все'],...Object.entries(kinds).map(([key,title])=>[key,key==='article'?'Статьи':title])];
     const chips=filters.map(([key,title])=>btn('filter',title,{css:'chip',data:'data-key="'+key+'" aria-pressed="'+(state.filter===key)+'"'})).join('');
     const tabs=Object.entries(modes).map(([mode,label])=>btn('timeline',label,{
@@ -211,8 +213,12 @@ async function view(page,id){
     const signIn=state.mode==='social'&&!state.me;
     const entries=signIn?panel('<p>Войдите, чтобы читать записи друзей и авторов, на которых вы подписаны.</p>'+
       row(btn('account','Войти',{css:'btn primary'}))):result.html;
-    return {list:result.list,html:heading('Моя лента')+'<div class="panel timeline-tabs" role="group" aria-label="Режим ленты">'+tabs+'</div>'+
-      composeCard()+'<div class="stream-bar"><div class="chips" aria-label="Тип публикации">'+chips+'</div></div>'+entries};
+    const scopes=[['','Все записи'],['original','Оригиналы'],['reposts','Репосты и цитаты']].map(([key,title])=>
+      btn('scope',title,{css:'chip',data:'data-key="'+key+'" aria-pressed="'+(state.scope===key)+'"'})).join('');
+    return {list:result.list,html:heading('Лента')+(state.me?composeCard():'')+
+      '<div class="panel feed-controls"><div class="timeline-tabs" role="group" aria-label="Режим ленты">'+tabs+'</div>'+
+      (signIn?'':'<div class="feed-filters"><div class="chips" role="group" aria-label="Тип публикации">'+chips+
+        '</div><div class="chips" role="group" aria-label="Оригиналы и репосты">'+scopes+'</div></div>')+'</div>'+entries};
   }
   if(['audio','video','photo'].includes(page)){
     const result=await posts({kind:page});
@@ -235,15 +241,30 @@ async function view(page,id){
   if(page==='profile'){
     const target=id||state.me?.id;
     if(!target) return {html:heading('Мой профиль')+stack(panel('<p>Войдите, чтобы открыть профиль и публиковать записи.</p>'+row(btn('account','Войти',{css:'btn primary'})))+mobileSections())};
-    const [person,result]=await Promise.all([api('profiles/'+uri(target)),posts({author:target})]);
+    const person=await api('profiles/'+uri(target));
+    const profileTabs=[['posts','Все'],['original','Оригиналы'],['reposts','Репосты'],['media','Медиа'],['boards','Коллекции']];
+    const tab=profileTabs.some(([key])=>key===state.tab)?state.tab:'posts';
     const own=target===state.me?.id, edge=person.friendship, data=idAttr(target);
     const incoming=edge?.recipient===state.me?.id&&edge?.status==='pending';
     const command=!edge?'request':incoming?'accept':'remove';
     const caption=!edge?'Добавить в друзья':incoming?'Принять заявку':edge.status==='pending'?'Отменить заявку':'Удалить из друзей';
-    const tools=own?btn('profile-edit','Редактировать',{symbol:'pen'}):
+    const tools=person.blocked?btn('block','Разблокировать',{data:data+' data-active="false"'}):own?btn('profile-edit','Редактировать',{symbol:'pen'}):
       btn('follow',person.following?'Отписаться':'Подписаться',{css:'btn primary',data:data+' data-active="'+!person.following+'"'})+
-      btn('friend',caption,{data:data+' data-key="'+command+'"'})+(incoming?btn('friend','Отклонить',{data:data+' data-key="remove"'}):'');
-    return {list:result.list,html:hero(person,'@'+person.handle,tools)+(own?mobileSections()+composeCard():'')+result.html};
+      btn('friend',caption,{data:data+' data-key="'+command+'"'})+(incoming?btn('friend','Отклонить',{data:data+' data-key="remove"'}):'')+
+      btn('block-confirm','Заблокировать',{data});
+    const stats='<div class="hero-stats">'+[['followers',person.followerCount,'Подписчики'],['following',person.followingCount,'Подписки']]
+      .map(([key,count,label])=>btn('profile-people',label+' · '+count,{css:'ghost',data:data+' data-key="'+key+'"'})).join('')+'</div>';
+    const head=hero(person,'@'+person.handle+(person.created?' · с '+day(person.created):''),tools,stats);
+    if(person.blocked) return {html:head+empty('Публикации заблокированного пользователя скрыты.')};
+    const nav='<nav class="tabs" aria-label="Разделы профиля">'+profileTabs.map(([key,label])=>
+      '<a class="tab" href="'+link('profile',target,key==='posts'?'':key)+'"'+(tab===key?' aria-current="page"':'')+'>'+label+'</a>').join('')+'</nav>';
+    const prefix=head+(own?mobileSections():'')+nav;
+    if(tab==='boards'){
+      const boards=await api('boards?'+params({owner:target}));
+      return {html:prefix+(boards.length?'<div class="boards">'+boards.map(boardCard).join('')+'</div>':empty('Доступных коллекций пока нет.'))};
+    }
+    const result=await posts({author:target,scope:['original','reposts'].includes(tab)?tab:'',mode:tab==='media'?'media':''});
+    return {list:result.list,html:prefix+(own&&tab==='posts'?composeCard():'')+result.html};
   }
   if(page==='wiki'&&!id){
     const [entries,result]=await Promise.all([api('wiki'),posts({kind:'article'})]);
@@ -319,7 +340,8 @@ async function view(page,id){
 }
 async function render(){
   const token=++state.renderToken;
-  const [page,id]=location.hash.slice(1).split('/');
+  const [page,id,tab]=location.hash.slice(1).split('/');
+  state.tab=tab||'';
   state.view=page||(state.me?'feed':'welcome');
   state.more=null;
   if(state.me&&authPages.has(state.view)) state.view='feed';
@@ -439,6 +461,24 @@ async function perform(key,data,control){
       await render();
       $('.timeline-tab[aria-pressed="true"]')?.focus();
       return;
+    case 'scope':
+      state.scope=data.key;
+      await render();
+      $('.chip[data-action="scope"][aria-pressed="true"]')?.focus();
+      return;
+    case 'profile-people':
+    case 'profile-people-more': {
+      if(!['followers','following'].includes(data.key)) return;
+      const title=data.key==='followers'?'Подписчики':'Подписки';
+      const page=await request('profiles/'+id+'/'+data.key+'?'+params({cursor:data.cursor}));
+      if(key==='profile-people') open(title,'<div id="profile-people" class="stack"></div><div id="profile-people-more"></div>');
+      const list=$('#profile-people');
+      if(!list) return;
+      list.insertAdjacentHTML('beforeend',peopleList(page.data));
+      $('#profile-people-more').innerHTML=page.next?btn('profile-people-more','Показать ещё',{data:idAttr(data.id)+
+        ' data-key="'+data.key+'" data-cursor="'+escape(page.next)+'"'}):'';
+      return;
+    }
     case 'filter':
       state.filter=data.key;
       await render();
@@ -634,8 +674,22 @@ async function perform(key,data,control){
       await api('governance/vote/'+uri(data.id),'POST',{approve:data.active==='true'});
       dialog.close();
       return render();
-    case 'profile-edit':
-      return open('Редактировать профиль',form('profile-form',field('name','Имя','required maxlength="45"',state.me.name)+area('bio','О себе','maxlength="350"',state.me.bio),'Сохранить'));
+    case 'block-confirm':
+      return open('Заблокировать пользователя?',panel('<p>Вы перестанете видеть публикации друг друга. Подписки и связь в друзьях будут удалены.</p>'+
+        btn('block','Заблокировать',{css:'btn danger',data:idAttr(data.id)+' data-active="true"'})));
+    case 'block':
+      await api('profiles/'+id+'/block','POST',{active:data.active==='true'});
+      if(dialog.open) dialog.close();
+      return render();
+    case 'profile-edit': {
+      const me=state.me;
+      const picture=(key,title)=>'<label class="field">'+title+
+        '<input type="file" name="'+key+'" accept="image/jpeg,image/png,image/webp,image/gif"></label>'+
+        (me[key]?'<label><input type="checkbox" name="clear-'+key+'"> Убрать текущее изображение</label>':'');
+      return open('Редактировать профиль',form('profile-form',field('name','Имя','required maxlength="45"',me.name)+
+        field('handle','Ник','required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.]+"',me.handle)+
+        area('bio','О себе','maxlength="350"',me.bio)+picture('avatar','Фото профиля')+picture('cover','Обложка'),'Сохранить'));
+    }
     case 'board-create':
       return open('Новая доска',form('board-form',field('title','Название','required maxlength="80" autofocus')+area('description','Описание','maxlength="300"')+
         select('visibility','Видимость',boardVisibility,'private'),'Создать доску'));
@@ -729,7 +783,25 @@ async function save(t){
       await api('governance/cases','POST',values);
       break;
     case 'post-edit-form': await api('posts/'+uri(t.dataset.id),'PATCH',values); break;
-    case 'profile-form': state.me=await api('profiles/'+uri(state.me.id),'PATCH',values); break;
+    case 'profile-form': {
+      const member=state.me.id;
+      const changes={name:values.name,handle:values.handle,bio:values.bio};
+      const staged=[];
+      try{
+        for(const key of ['avatar','cover']){
+          if(values[key]?.size){
+            const upload=await uploadFile(values[key],key);
+            staged.push(upload.id);
+            changes[key]=upload.id;
+          }else if(fields.has('clear-'+key)) changes[key]=null;
+        }
+        state.me=await api('profiles/'+uri(member),'PATCH',changes);
+      }catch(error){
+        await Promise.allSettled(staged.map(discardUpload));
+        throw error;
+      }
+      break;
+    }
     case 'group-form': {
       const group=await api('groups','POST',{...values,closed:fields.has('closed')});
       destination=['group',group.id];

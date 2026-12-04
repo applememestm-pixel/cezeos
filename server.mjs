@@ -299,6 +299,15 @@ async function api(req, res, url) {
       release();
     }
   }
+  if (resource === 'uploads' && id && !action && method === 'DELETE') {
+    needMember(member);
+    const removed = db.prepare(`DELETE FROM post_media WHERE id = ? AND owner = ? AND post IS NULL
+      AND id NOT IN (SELECT avatar FROM profiles WHERE avatar IS NOT NULL)
+      AND id NOT IN (SELECT cover FROM profiles WHERE cover IS NOT NULL)
+      AND id NOT IN (SELECT preview FROM post_media WHERE preview IS NOT NULL)`).run(id, member).changes;
+    if (removed) await media.removeFiles([id]);
+    return json(res, { ok: true });
+  }
   if (resource === 'm' && id && ['GET', 'HEAD'].includes(method)) {
     const row = db.prepare('SELECT * FROM post_media WHERE id = ?').get(id);
     if (!row || row.kind === 'link' || !mediaReadable(row, member)) throw problem(404, 'Файл недоступен.');
@@ -546,7 +555,9 @@ async function api(req, res, url) {
 
 function staticFile(req, res, url) {
   if (!['GET', 'HEAD'].includes(req.method)) throw problem(405, 'Метод не поддерживается.');
-  const path = resolve(root, '.' + (url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)));
+  const pathname = url.pathname === '/' ? '/home.html'
+    : ['/socials', '/socials/'].includes(url.pathname) ? '/index.html' : decodeURIComponent(url.pathname);
+  const path = resolve(root, '.' + pathname);
   if (!path.startsWith(resolve(root) + sep)) throw problem(404, 'Страница не найдена.');
   const mime = assets[extname(path)];
   const stat = statSync(path, { throwIfNoEntry: false });
