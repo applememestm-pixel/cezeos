@@ -96,7 +96,7 @@ function seed(db) {
     post.run('archive-note', 'anya', null, 'Какие небольшие независимые фотопроекты вы читаете? Собираю список для энциклопедии CeZeOs.', 'text', '', '', null, now - 10800000);
     db.prepare('INSERT INTO reactions (member, post) VALUES (?, ?)').run('misha', 'after-rain');
     db.prepare('INSERT INTO reactions (member, post) VALUES (?, ?)').run('anya', 'after-rain');
-    db.prepare('INSERT INTO comments VALUES (?, ?, ?, ?, ?)').run('sample-comment', 'after-rain', 'anya', 'Свет в окнах очень живой.', now - 3000000);
+    db.prepare('INSERT INTO comments (id, post, author, body, created) VALUES (?, ?, ?, ?, ?)').run('sample-comment', 'after-rain', 'anya', 'Свет в окнах очень живой.', now - 3000000);
     db.prepare('INSERT INTO wiki VALUES (?, ?, ?, ?, ?, ?, ?)').run(
       'cezeos', 1, 'CeZeOs', 'Сообщество',
       'CeZeOs объединяет людей, которые создают, публикуют и сохраняют произведения.\n\nСвобода искусства — свобода души.', 'anya', now - 86400000);

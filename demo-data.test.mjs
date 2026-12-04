@@ -26,8 +26,8 @@ async function legacyDatabase({ realPostInDemoGroup = false } = {}) {
   db.prepare('INSERT INTO profiles (id, name, handle, bio, color) VALUES (?, ?, ?, ?, ?)').run('real-1', 'Настоящий', 'author.real-1-full-uuid', '', 'mint');
   db.prepare('INSERT INTO profiles (id, name, handle, bio, color) VALUES (?, ?, ?, ?, ?)').run('maybe-demo', 'Гость', 'author.0a1b2c3d', '', 'mint');
   db.prepare(`INSERT INTO posts (id, author, body, created) VALUES ('real-post', 'real-1', 'Моя запись', ?)`).run(now);
-  db.prepare(`INSERT INTO comments VALUES ('real-comment', 'after-rain', 'real-1', 'Красиво', ?)`).run(now);
-  db.prepare(`INSERT INTO comments VALUES ('demo-on-real', 'real-post', 'anya', 'Демоответ', ?)`).run(now);
+  db.prepare(`INSERT INTO comments (id, post, author, body, created) VALUES ('real-comment', 'after-rain', 'real-1', 'Красиво', ?)`).run(now);
+  db.prepare(`INSERT INTO comments (id, post, author, body, created) VALUES ('demo-on-real', 'real-post', 'anya', 'Демоответ', ?)`).run(now);
   db.prepare(`INSERT INTO reactions (member, post) VALUES ('real-1', 'after-rain')`).run();
   db.prepare(`INSERT INTO reactions (member, post) VALUES ('misha', 'real-post')`).run();
   db.prepare(`INSERT INTO bookmarks VALUES ('real-1', 'nord-track', ?)`).run(now);

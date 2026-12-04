@@ -10,9 +10,10 @@ import { createGovernance } from './governance.mjs';
 import { createEcosystem } from './ecosystem.mjs';
 import { uploadSlots } from './limits.mjs';
 import { createWiki } from './wiki.mjs';
-import { createAccess, decodeCursor, encodeCursor } from './lib/access.mjs';
+import { createAccess } from './lib/access.mjs';
 import { createPosts } from './lib/posts.mjs';
 import { createMedia } from './lib/media.mjs';
+import { createComments } from './lib/comments.mjs';
 import { createBoards } from './lib/boards.mjs';
 import { createSocial } from './lib/social.mjs';
 import { createAddressing, createLimiter, limitClass } from './lib/limits.mjs';
@@ -144,6 +145,7 @@ const media = createMedia(db, data);
 const posts = createPosts(db, { access, media });
 const boards = createBoards(db, { posts, access });
 const social = createSocial(db, { posts, access });
+const comments = createComments(db, { posts, access });
 // Неопубликованные загрузки старше часа удаляются.
 media.sweep().catch(console.error);
 setInterval(() => media.sweep().catch(console.error), 3600_000).unref();
@@ -365,14 +367,17 @@ async function api(req, res, url) {
       release?.();
     }
   }
-  if (resource === 'comments' && id && method === 'DELETE') {
-    needMember(member);
-    const comment = db.prepare('SELECT * FROM comments WHERE id = ?').get(id);
-    const parent = comment && db.prepare('SELECT * FROM posts WHERE id = ?').get(comment.post);
-    if (!comment || !canRead(parent, member)) throw problem(404, 'Комментарий не найден.');
-    if (comment.author !== member && parent.author !== member) throw problem(403, 'Удалить комментарий может его автор или автор записи.');
-    db.prepare('DELETE FROM comments WHERE id = ?').run(id);
-    return json(res, { ok: true });
+  if (resource === 'comments' && id) {
+    if (action === 'replies' && method === 'GET') {
+      return json(res, comments.replies(id, member, Object.fromEntries(url.searchParams)));
+    }
+    if (!action && method === 'DELETE') {
+      return json(res, comments.remove(id, needMember(member)));
+    }
+    if (['like', 'pin', 'report'].includes(action) && method === 'POST') {
+      needMember(member);
+      return json(res, comments.change(id, member, action, await payload(req)));
+    }
   }
   if ((resource === 'posts' || resource === 'media') && id) {
     const post = db.prepare('SELECT rowid, * FROM posts WHERE id = ?').get(id);
@@ -387,15 +392,11 @@ async function api(req, res, url) {
     }
     if (resource === 'posts' && !action && method === 'GET') return json(res, posts.one(id, member));
     if (resource === 'posts' && action === 'comments' && method === 'GET') {
-      const cursor = decodeCursor(url.searchParams.get('cursor'));
-      if (cursor === undefined) throw problem(400, 'Некорректный курсор.');
-      const limit = Math.min(50, Math.max(1, Number.parseInt(url.searchParams.get('limit'), 10) || 20));
-      const rows = db.prepare(`SELECT * FROM comments WHERE post = :post ${cursor ? 'AND (created > :c OR (created = :c AND id > :i))' : ''}
-        ORDER BY created, id LIMIT ${limit + 1}`).all({ post: id, ...(cursor ? { c: cursor.created, i: cursor.id } : {}) });
-      const page = rows.slice(0, limit);
-      const authors = posts.profiles([...new Set(page.map(comment => comment.author))]);
-      if (rows.length > limit) res.setHeader('X-Next-Cursor', encodeCursor(page.at(-1)));
-      return json(res, page.map(comment => ({ ...comment, profile: authors.get(comment.author) })));
+      const query = Object.fromEntries(url.searchParams);
+      if (query.sort !== undefined) return json(res, comments.roots(post, member, query));
+      const page = comments.flat(post, member, query);
+      if (page.next) res.setHeader('X-Next-Cursor', page.next);
+      return json(res, page.items);
     }
     if (resource === 'posts' && action === 'boards' && method === 'GET') {
       needMember(member);
@@ -422,11 +423,7 @@ async function api(req, res, url) {
       }
       if (action === 'repost' && method === 'DELETE') return json(res, await posts.unrepost(member, id));
       if (action === 'comments' && method === 'POST') {
-        const body = clean((await payload(req)).body, 1000);
-        if (!body) throw problem(400, 'Введите комментарий.');
-        const comment = randomUUID();
-        db.prepare('INSERT INTO comments VALUES (?, ?, ?, ?, ?)').run(comment, id, member, body, Date.now());
-        return json(res, { ok: true, id: comment }, 201);
+        return json(res, comments.create(post, member, await payload(req)), 201);
       }
       if (!action && ['PATCH', 'DELETE'].includes(method)) {
         if (post.author !== member) throw problem(403, 'Изменения доступны автору.');

@@ -1,5 +1,5 @@
-const cacheName = 'cezeos-shell-v9';
-const shell = ['/', '/socials', '/home.css', '/home.js', '/tokens.css', '/style.css', '/app.js', '/ui.js', '/cards.js', '/composer.js', '/viewer.js', '/social.css', '/theme.js', '/icons.js', '/controls.js', '/assets/aquamarine.png', '/assets/icon.svg', '/assets/icon-192.png', '/assets/icon-512.png', '/manifest.webmanifest'];
+const cacheName = 'cezeos-shell-v10';
+const shell = ['/', '/socials', '/home.css', '/home.js', '/tokens.css', '/style.css', '/app.js', '/ui.js', '/cards.js', '/composer.js', '/viewer.js', '/threads.js', '/social.css', '/theme.js', '/icons.js', '/controls.js', '/assets/aquamarine.png', '/assets/icon.svg', '/assets/icon-192.png', '/assets/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)).then(() => self.skipWaiting()));

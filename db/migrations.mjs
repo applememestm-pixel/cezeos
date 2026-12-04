@@ -157,6 +157,44 @@ export const migrations = [
       );
       CREATE INDEX blocks_target ON blocks (target);
     `
+  },
+  {
+    version: 8,
+    name: 'threaded-comments',
+    up: `
+      ALTER TABLE comments ADD COLUMN parent TEXT REFERENCES comments(id) ON DELETE CASCADE;
+      ALTER TABLE comments ADD COLUMN root TEXT REFERENCES comments(id) ON DELETE CASCADE;
+      ALTER TABLE comments ADD COLUMN depth INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE comments ADD COLUMN deleted INTEGER;
+      ALTER TABLE comments ADD COLUMN likes INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE comments ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+      CREATE INDEX comments_parent_created ON comments (parent, created, id);
+      CREATE INDEX comments_root ON comments (root);
+      CREATE INDEX comments_post_roots_new ON comments (post, pinned DESC, created DESC, id DESC) WHERE parent IS NULL;
+      CREATE INDEX comments_post_roots_top ON comments (post, pinned DESC, likes DESC, created DESC, id DESC) WHERE parent IS NULL;
+      CREATE UNIQUE INDEX comments_one_pin ON comments (post) WHERE pinned = 1;
+      CREATE TABLE comment_likes (
+        member TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        comment TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE, PRIMARY KEY (member, comment)
+      );
+      CREATE INDEX comment_likes_comment ON comment_likes (comment);
+      CREATE TABLE comment_reports (
+        member TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        comment TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+        reason TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (member, comment)
+      );
+      CREATE INDEX comment_reports_comment ON comment_reports (comment);
+      CREATE TRIGGER comment_likes_insert AFTER INSERT ON comment_likes BEGIN
+        UPDATE comments SET likes = likes + 1 WHERE id = new.comment; END;
+      CREATE TRIGGER comment_likes_delete AFTER DELETE ON comment_likes BEGIN
+        UPDATE comments SET likes = max(0, likes - 1) WHERE id = old.comment; END;
+      DROP TRIGGER comments_count_delete;
+      CREATE TRIGGER comments_count_delete AFTER DELETE ON comments WHEN old.deleted IS NULL BEGIN
+        UPDATE posts SET comment_count = max(0, comment_count - 1) WHERE id = old.post; END;
+      CREATE TRIGGER comments_count_tombstone AFTER UPDATE OF deleted ON comments
+        WHEN old.deleted IS NULL AND new.deleted IS NOT NULL BEGIN
+        UPDATE posts SET comment_count = max(0, comment_count - 1) WHERE id = old.post; END;
+    `
   }
 ];
 
