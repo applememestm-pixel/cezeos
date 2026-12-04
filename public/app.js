@@ -368,11 +368,12 @@ async function view(page,id){
     const themes=[['system','Системная'],['light','Светлая'],['dark','Тёмная']];
     const themePanel=panel('<h2>Оформление</h2>'+row(themes.map(([key,title])=>
       btn('theme',title,{css:'chip',data:'data-key="'+key+'" aria-pressed="'+(themeMode===key)+'"'})).join('')));
+    const accountExport=state.me?panel('<h2>Данные аккаунта</h2><a class="btn" href="/api/export">'+icon('download',17)+'Скачать ZIP</a>'):'';
     const feedPanel=panel('<h2>Лента по умолчанию</h2>'+row(Object.entries(modes).map(([key,title])=>
       btn('feed-default',title,{css:'chip',data:'data-key="'+key+'" aria-pressed="'+(feedDefault()===key)+'"'})).join('')));
     return {html:heading('Настройки')+stack(panel('<h2>Профиль и вход</h2>'+
     row(btn('account',state.me?'Меню профиля':'Войти',{css:'btn primary'})+(state.me?btn('profile-edit','Редактировать профиль'):'')))+
-    panel('<h2>Aquamarine</h2>'+aquaStatus(await api('ecosystem/aquamarine')))+themePanel+feedPanel)};
+    panel('<h2>Aquamarine</h2>'+aquaStatus(await api('ecosystem/aquamarine')))+themePanel+feedPanel+accountExport)};
   }
   if(page==='governance') return {html:governanceView(await api('governance'))};
   if(page==='regions'&&!id) return {html:regionsView(await api('regions'))};
