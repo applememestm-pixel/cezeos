@@ -12,6 +12,8 @@ const nav=[['feed','Лента','feed'],['people','Друзья','people'],['gro
   ['boards','Коллекции','bookmark'],['audio','Музыка','music'],['video','Видео','video'],['photo','Фотографии','photo'],['wiki','Статьи и Wiki','book'],['regions','Регионы','globe'],['governance','Синклит','people'],['settings','Настройки','settings']];
 const kinds={photo:'Фото',audio:'Музыка',video:'Видео',article:'Статья'};
 const privacy={public:'Публичная',members:'Участники',friends:'Друзья',private:'Только я'};
+const communityTabNames={home:'Главная',posts:'Публикации',members:'Участники',about:'Информация'};
+const communityRoleNames={owner:'Владелец',admin:'Администратор',moderator:'Модератор',editor:'Редактор',member:'Участник'};
 const boardVisibility=[['private','Только я'],['public','Публичная']];
 const modes={all:'Все записи',social:'Подписки',groups:'Сообщества',work:'Произведения'};
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -197,6 +199,18 @@ function boardCard(board){
   return '<a class="board-card" href="'+link('board',board.id)+'"><div class="board-cover">'+cover+'</div><div class="board-info"><strong>'+escape(board.title)+'</strong>'+
     '<small>'+(board.visibility==='private'?icon('lock',13):icon('globe',13))+board.count+' '+plural(board.count,['запись','записи','записей'])+'</small></div></a>';
 }
+function communityMembers(group,page){
+  const level=['member','editor','moderator','admin','owner'];
+  const rank=level.indexOf(group.role);
+  return page.items.map(({profile,role})=>{
+    if(!profile) return '';
+    const data=idAttr(group.id)+' data-user="'+escape(profile.id)+'"';
+    const manage=rank>=3&&level.indexOf(role)<rank?btn('group-role','Изменить роль',{css:'btn small',data}):'';
+    const transfer=group.role==='owner'&&profile.id!==state.me.id?btn('group-transfer','Передать владение',{css:'btn small',data}):'';
+    return panel(row('<a class="list-item" href="'+link('profile',profile.id)+'">'+avatar(profile,'round')+'<strong>'+
+      escape(profile.name)+'</strong></a><span class="muted">'+communityRoleNames[role]+'</span>'+manage+transfer));
+  }).join('')+(page.next?btn('group-members-more','Показать ещё',{data:idAttr(group.id)+' data-cursor="'+escape(page.next)+'"'}):'');
+}
 async function view(page,id){
   if(authPages.has(page)) return {html:welcome(page)};
   const posts=async values=>{
@@ -229,15 +243,31 @@ async function view(page,id){
   if(page==='people') return {html:heading('Друзья','Люди, подписки и заявки в друзья')+peopleList(await api('profiles'))};
   if(page==='groups') return {html:heading('Сообщества','',btn('group-create','Создать',{symbol:'plus',css:'btn primary'}))+panel((await api('groups')).map(groupLink).join(''))};
   if(page==='group'){
-    const [group,result]=await Promise.all([api('groups/'+uri(id)),posts({group:id})]);
-    const owner=group.owner===state.me?.id, member=group.membership==='member', pending=group.membership==='pending';
-    const tools=owner?'<span class="muted small">Вы администратор</span>':btn('group-join',pending?'Отозвать заявку':member?'Выйти':group.closed?'Подать заявку':'Вступить',
-      {css:'btn primary',data:idAttr(id)+' data-active="'+(!member&&!pending)+'"'});
+    const group=await api('groups/'+uri(id));
+    const owner=group.role==='owner', member=Boolean(group.role), pending=group.membership==='pending';
+    const admin=owner||group.role==='admin', moderator=admin||group.role==='moderator';
+    const mayPublish=moderator||group.role==='editor';
+    const tools=(owner?'<span class="muted small">Владелец</span>':btn('group-join',pending?'Отозвать заявку':member?'Выйти':group.closed?'Подать заявку':'Вступить',
+      {css:'btn primary',data:idAttr(id)+' data-active="'+(!member&&!pending)+'"'}))+
+      (admin?btn('group-settings','Настроить',{data:idAttr(id)}):'')+
+      (moderator?btn('group-log','Журнал модерации',{data:idAttr(id)}):'');
     const requests=group.requests?.length?panel('<h2>Заявки на вступление</h2>'+group.requests.map(person=>row(avatar(person,'round')+escape(person.name)+[true,false].map(ok=>
       btn('group-request',ok?'Принять':'Отклонить',{data:idAttr(id)+' data-user="'+escape(person.id)+'" data-active="'+ok+'"'})).join(''))).join('')):'';
-    const wikiLink=(!group.closed||member||owner)?'<a class="btn" href="'+link('group-wiki',id)+'">'+icon('book',17)+'Вики</a>':'';
-    return {list:result.list,html:hero(group,(group.closed?'Закрытое':'Открытое')+' сообщество · Участники: '+group.size,tools+wikiLink)+
-      (member?composeCard(id):'')+stack(requests+(group.closed&&!member?empty('Стена доступна участникам сообщества.'):result.html))};
+    const wikiLink=(!group.closed||member)?'<a class="btn" href="'+link('group-wiki',id)+'">'+icon('book',17)+'Вики</a>':'';
+    const tabs=group.tabs;
+    const active=tabs.includes(state.tab)?state.tab:tabs[0];
+    const nav='<nav class="tabs" aria-label="Вкладки сообщества">'+tabs.map(key=>
+      '<a class="tab" href="'+link('group',id,key)+'"'+(key===active?' aria-current="page"':'')+'>'+communityTabNames[key]+'</a>').join('')+'</nav>';
+    const prefix=hero(group,(group.closed?'Закрытое':'Открытое')+' сообщество · Участники: '+group.size,tools+wikiLink)+nav;
+    if(active==='about') return {html:prefix};
+    if(group.closed&&!member) return {html:prefix+empty('Раздел доступен участникам сообщества.')};
+    if(active==='members'){
+      const result=await api('groups/'+uri(id)+'/members');
+      return {html:prefix+requests+'<div id="community-members" class="stack">'+communityMembers(group,result)+'</div>'};
+    }
+    const result=await posts({group:id});
+    const composeAs=mayPublish?row(btn('compose','От имени сообщества',{symbol:'plus',data:'data-group="'+escape(id)+'" data-as-group="true"'})):'';
+    return {list:result.list,html:prefix+(member?composeCard(id)+composeAs:'')+stack(requests+result.html)};
   }
   if(page==='profile'){
     const target=id||state.me?.id;
@@ -456,7 +486,7 @@ async function perform(key,data,control){
       return;
     }
     case 'compose':
-      if(signedIn()) return openComposer(composerContext,{kind:data.kind==='photo'?'image':data.kind,group:data.group});
+      if(signedIn()) return openComposer(composerContext,{kind:data.kind==='photo'?'image':data.kind,group:data.group,asGroup:data.asGroup==='true'});
       return;
     case 'viewer': {
       const post=state.posts.get(data.id);
@@ -676,10 +706,11 @@ async function perform(key,data,control){
     }
     case 'post-menu': {
       const post=state.posts.get(data.id), attrs=idAttr(data.id);
-      const pinnable=!post.group||post.group.owner===state.me?.id;
-      return open('Действия с записью',stack(btn('post-edit','Редактировать',{symbol:'pen',data:attrs})+
-        (pinnable?btn('post-pin',post.pinned?'Открепить':'Закрепить',{data:attrs+' data-active="'+!post.pinned+'"'}):'')+
-        btn('post-confirm','Удалить',{css:'btn danger',data:attrs})));
+      if(!post) return;
+      return open('Действия с записью',stack(
+        (post.canEdit?btn('post-edit','Редактировать',{symbol:'pen',data:attrs}):'')+
+        (post.canPin?btn('post-pin',post.pinned?'Открепить':'Закрепить',{data:attrs+' data-active="'+!post.pinned+'"'}):'')+
+        (post.canDelete?btn('post-confirm','Удалить',{css:'btn danger',data:attrs}):'')));
     }
     case 'post-edit':
       return open('Редактировать запись',form('post-edit-form',area('body','Текст записи','maxlength="4000"',state.posts.get(data.id).body),'Сохранить',idAttr(data.id)));
@@ -767,6 +798,47 @@ async function perform(key,data,control){
       dialog.close();
       tell('Доска удалена.');
       return go('boards');
+    case 'group-settings': {
+      const group=await api('groups/'+id);
+      return open('Настройки сообщества',form('group-settings-form',
+        field('name','Название','required maxlength="65"',group.name)+area('bio','Описание','maxlength="400"',group.bio)+
+        field('tabs','Вкладки по порядку','required aria-describedby="community-tab-help"',group.tabs.join(', '))+
+        '<p id="community-tab-help" class="muted small">'+Object.entries(communityTabNames).map(([key,title])=>key+' — '+title).join(' · ')+'</p>',
+        'Сохранить',idAttr(data.id)));
+    }
+    case 'group-role': {
+      const group=await api('groups/'+id);
+      const options=['member','editor','moderator',...(group.role==='owner'?['admin']:[])].map(key=>[key,communityRoleNames[key]]);
+      return open('Роль участника',form('group-role-form',select('role','Новая роль',options),'Сохранить',idAttr(data.id)+
+        ' data-user="'+escape(data.user)+'"'));
+    }
+    case 'group-transfer':
+      return open('Передать владение?',panel('<p>Выбранный участник станет владельцем. Ваши права изменятся на права участника.</p>'+
+        btn('group-transfer-confirm','Передать владение',{css:'btn danger',data:idAttr(data.id)+' data-user="'+escape(data.user)+'"'})));
+    case 'group-transfer-confirm':
+      await api('groups/'+id+'/ownership','POST',{member:data.user});
+      dialog.close();
+      return render();
+    case 'group-members-more': {
+      const [group,page]=await Promise.all([api('groups/'+id),api('groups/'+id+'/members?'+params({cursor:data.cursor}))]);
+      if(!control.isConnected) return;
+      control.insertAdjacentHTML('beforebegin',communityMembers(group,page));
+      control.remove();
+      return;
+    }
+    case 'group-log':
+    case 'group-log-more': {
+      const result=await api('groups/'+id+'/moderation-log?'+params({before:data.before}));
+      if(key==='group-log') open('Журнал модерации','<div class="stack" id="group-log-items"></div><div id="group-log-more"></div>');
+      const list=$('#group-log-items');
+      if(!list) return;
+      const labels={role:'Изменение роли',transfer:'Передача владения',settings:'Настройки','post-delete':'Удаление записи',
+        'comment-delete':'Удаление комментария','post-pin':'Изменение закрепления'};
+      list.insertAdjacentHTML('beforeend',result.items.map(item=>'<p class="small">'+time(item.created)+' · '+escape(labels[item.action]||item.action)+
+        ' · '+escape(item.actor||'')+(item.target?' · '+escape(item.target):'')+'</p>').join('')||'<p class="muted">Записей пока нет.</p>');
+      $('#group-log-more').innerHTML=result.next?btn('group-log-more','Показать ещё',{data:idAttr(data.id)+' data-before="'+result.next+'"'}):'';
+      return;
+    }
     case 'group-create':
       return open('Новое сообщество',form('group-form',field('name','Название','required maxlength="65"')+
         area('bio','Описание','maxlength="400"')+'<label><input type="checkbox" name="closed"> Закрытое сообщество</label>','Создать сообщество'));
@@ -871,6 +943,13 @@ async function save(t){
       }
       break;
     }
+    case 'group-settings-form':
+      await api('groups/'+uri(t.dataset.id)+'/settings','POST',{name:values.name,bio:values.bio,
+        tabs:values.tabs.split(',').map(key=>key.trim()).filter(Boolean)});
+      break;
+    case 'group-role-form':
+      await api('groups/'+uri(t.dataset.id)+'/role','POST',{member:t.dataset.user,role:values.role});
+      break;
     case 'group-form': {
       const group=await api('groups','POST',{...values,closed:fields.has('closed')});
       destination=['group',group.id];

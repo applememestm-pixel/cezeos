@@ -195,6 +195,23 @@ export const migrations = [
         WHEN old.deleted IS NULL AND new.deleted IS NOT NULL BEGIN
         UPDATE posts SET comment_count = max(0, comment_count - 1) WHERE id = old.post; END;
     `
+  },
+  {
+    version: 9,
+    name: 'community-roles',
+    up: `
+      ALTER TABLE memberships ADD COLUMN role TEXT NOT NULL DEFAULT 'member'
+        CHECK (role IN ('member','editor','moderator','admin'));
+      ALTER TABLE groups ADD COLUMN tabs TEXT;
+      ALTER TABLE posts ADD COLUMN as_group INTEGER NOT NULL DEFAULT 0 CHECK (as_group IN (0,1));
+      ALTER TABLE posts ADD COLUMN pinned_by TEXT REFERENCES profiles(id) ON DELETE SET NULL;
+      CREATE TABLE community_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, community TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        actor TEXT REFERENCES profiles(id) ON DELETE SET NULL, action TEXT NOT NULL,
+        target TEXT NOT NULL, created INTEGER NOT NULL
+      );
+      CREATE INDEX community_log_cursor ON community_log (community, id DESC);
+    `
   }
 ];
 

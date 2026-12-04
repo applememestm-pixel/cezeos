@@ -13,6 +13,7 @@ import { createWiki } from './wiki.mjs';
 import { createAccess } from './lib/access.mjs';
 import { createPosts } from './lib/posts.mjs';
 import { createMedia } from './lib/media.mjs';
+import { createCommunities } from './lib/communities.mjs';
 import { createComments } from './lib/comments.mjs';
 import { createBoards } from './lib/boards.mjs';
 import { createSocial } from './lib/social.mjs';
@@ -142,10 +143,12 @@ const { canRead, getGroup, membership, friendship } = access;
 const clientAddress = createAddressing(process.env);
 const takeToken = createLimiter();
 const media = createMedia(db, data);
-const posts = createPosts(db, { access, media });
+// The post service calls these permissions only when handling a request.
+const posts = createPosts(db, { access, media, communityRole: (...args) => communities.can(...args) });
+const communities = createCommunities(db, { access, posts });
 const boards = createBoards(db, { posts, access });
 const social = createSocial(db, { posts, access });
-const comments = createComments(db, { posts, access });
+const comments = createComments(db, { posts, access, communities });
 // Неопубликованные загрузки старше часа удаляются.
 media.sweep().catch(console.error);
 setInterval(() => media.sweep().catch(console.error), 3600_000).unref();
@@ -160,8 +163,9 @@ function mediaReadable(row, member) {
 
 function groupSummary(group, member) {
   const size = db.prepare("SELECT count(*) AS n FROM memberships WHERE group_id = ? AND status = 'member'").get(group.id).n;
-  const summary = { ...group, size, membership: member ? membership(member, group.id) : null };
-  if (group.closed && member === group.owner) {
+  const summary = { ...group, tabs: communities.tabs(group), size, membership: member ? membership(member, group.id) : null,
+    role: communities.role(group, member) };
+  if (group.closed && communities.can(group, member, 'admin')) {
     summary.requests = db.prepare(`SELECT p.* FROM profiles p JOIN memberships m ON p.id = m.member
       WHERE m.group_id = ? AND m.status = 'pending'`).all(group.id);
   }
@@ -235,7 +239,7 @@ async function api(req, res, url) {
     return json(res, remote);
   }
   if (method === 'GET' && resource === 'federation' && id === 'public-feed' && path.length === 2) {
-    const posts=db.prepare(`SELECT p.id,p.body,p.title,p.created,u.name AS author
+    const posts=db.prepare(`SELECT p.id,p.body,p.title,p.created,CASE WHEN p.as_group = 1 THEN g.name ELSE u.name END AS author
       FROM posts p JOIN profiles u ON u.id=p.author LEFT JOIN groups g ON g.id=p.group_id
       WHERE p.visibility='public' AND (g.id IS NULL OR g.closed=0) ORDER BY p.created DESC LIMIT 30`).all();
     return json(res,region.publicFeed(posts,governance?.publicSummary()));
@@ -426,9 +430,21 @@ async function api(req, res, url) {
         return json(res, comments.create(post, member, await payload(req)), 201);
       }
       if (!action && ['PATCH', 'DELETE'].includes(method)) {
-        if (post.author !== member) throw problem(403, 'Изменения доступны автору.');
-        if (method === 'DELETE') await posts.remove(post);
-        else posts.update(member, post, await payload(req));
+        const group = post.group_id && getGroup(post.group_id);
+        const moderate = group && communities.can(group, member, 'moderator');
+        if (method === 'DELETE') {
+          if (post.author !== member && !moderate) throw problem(403, 'Запись может удалить автор или модератор сообщества.');
+          await posts.remove(post);
+          if (group && moderate) communities.log(group, member, 'post-delete', post.id);
+          return json(res, { ok: true });
+        }
+        const changes = await payload(req);
+        if (post.author !== member && !(group && communities.can(group, member, 'admin') &&
+            Object.keys(changes).every(key => key === 'pinned') && typeof changes.pinned === 'boolean')) {
+          throw problem(403, 'Изменения доступны автору.');
+        }
+        posts.update(member, post, changes);
+        if (group && typeof changes.pinned === 'boolean') communities.log(group, member, 'post-pin', post.id);
         return json(res, { ok: true });
       }
     }
@@ -493,7 +509,7 @@ async function api(req, res, url) {
     if (!name) throw problem(400, 'Введите название сообщества.');
     const group = randomUUID();
     transaction(() => {
-      db.prepare('INSERT INTO groups VALUES (?, ?, ?, ?, ?, ?)').run(group, member, name, clean(input.bio, 400), 'mint', Number(input.closed === true));
+      db.prepare('INSERT INTO groups (id, owner, name, bio, color, closed) VALUES (?, ?, ?, ?, ?, ?)').run(group, member, name, clean(input.bio, 400), 'mint', Number(input.closed === true));
       db.prepare('INSERT INTO memberships (member, group_id) VALUES (?, ?)').run(member, group);
     });
     return json(res, { id: group }, 201);
@@ -502,6 +518,15 @@ async function api(req, res, url) {
     const group = getGroup(id);
     if (!group) throw problem(404, 'Сообщество не найдено.');
     if (!action && method === 'GET') return json(res, groupSummary(group, member));
+    const query = Object.fromEntries(url.searchParams);
+    if (action === 'members' && method === 'GET') return json(res, communities.members(group, member, query));
+    if (action === 'moderation-log' && method === 'GET') return json(res, communities.journal(group, member, query));
+    if (['role','ownership','settings'].includes(action) && method === 'POST') {
+      needMember(member);
+      const input = await payload(req);
+      const change = {role:communities.changeRole,ownership:communities.transfer,settings:communities.settings}[action];
+      return json(res, change(group, member, input));
+    }
     if (action === 'wiki' && method === 'GET') return json(res, wiki.groupView(member, id));
     if (action === 'wiki' && method === 'POST') { const input = await payload(req); return json(res, transaction(() => wiki.groupSettings(member, id, input))); }
     if (action === 'wiki-log' && method === 'GET') return json(res, wiki.groupLog(member, id));
@@ -509,7 +534,7 @@ async function api(req, res, url) {
       needMember(member);
       const input = await payload(req);
       if (input.active) {
-        db.prepare('INSERT OR IGNORE INTO memberships VALUES (?, ?, ?)').run(member, id, group.closed ? 'pending' : 'member');
+        db.prepare('INSERT OR IGNORE INTO memberships (member, group_id, status) VALUES (?, ?, ?)').run(member, id, group.closed ? 'pending' : 'member');
       } else if (group.owner !== member) {
         transaction(() => {
           db.prepare('DELETE FROM memberships WHERE member = ? AND group_id = ?').run(member, id);
@@ -518,7 +543,8 @@ async function api(req, res, url) {
       }
       return json(res, groupSummary(group, member));
     }
-    if (action === 'members' && method === 'POST' && member === group.owner) {
+    if (action === 'members' && method === 'POST') {
+      if (!communities.can(group, member, 'admin')) throw problem(403, 'Недостаточно прав в сообществе.');
       const input = await payload(req);
       if (typeof input.member !== 'string') throw problem(400, 'Требуется участник.');
       if (input.accept) {

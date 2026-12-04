@@ -101,7 +101,7 @@ export const discardUpload = id => remove(id);
 const remove = id => fetch('/api/uploads/' + encodeURIComponent(id), { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
 
 // ctx: { open(title, html), close(), tell(text), api(path, method, body), onPublished(result, group) }
-export function openComposer(ctx, { kind = '', group = '' } = {}) {
+export function openComposer(ctx, { kind = '', group = '', asGroup = false } = {}) {
   const items = [];
   let counter = 0;
   const article = kind === 'article';
@@ -125,7 +125,7 @@ export function openComposer(ctx, { kind = '', group = '' } = {}) {
     '<div class="field">Тип произведения' + choice('workType', 'Тип произведения', workTypes.map(item => [item, item])) + '</div></div>' +
     '<div class="field">Видимость' + choice('visibility', 'Видимость', Object.entries(privacy)) + '</div>' +
     '<div class="dialog-actions"><span class="compose-note muted small" role="status"></span><button type="submit" class="btn primary">Опубликовать</button></div>';
-  ctx.open(article ? 'Новая статья' : 'Новая запись', '');
+  ctx.open(asGroup ? 'Запись от имени сообщества' : article ? 'Новая статья' : 'Новая запись', '');
   document.querySelector('#dialog-body').replaceChildren(form);
   const list = form.querySelector('.attach-list');
   const note = form.querySelector('.compose-note');
@@ -334,7 +334,7 @@ export function openComposer(ctx, { kind = '', group = '' } = {}) {
       if (!values.body.trim() && !attachments.length) throw new Error('Введите текст или добавьте вложение.');
       const result = await ctx.api('posts', 'POST', {
         body: values.body, title: values.title, credit: values.credit, workType: values.workType, visibility: values.visibility,
-        group, article, attachments
+        group, asGroup, article, attachments
       });
       form.dataset.sent = '1';
       dialog.close();
