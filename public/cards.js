@@ -84,14 +84,14 @@ function embedded(original) {
   if (original?.deleted) return '<div class="embed embed-gone">' + icon('trash', 17) + '<span>Запись удалена автором.</span></div>';
   if (!original || original.unavailable) return '<div class="embed embed-gone">' + icon('lock', 17) + '<span>Запись недоступна.</span></div>';
   const person = original.profile;
-  return '<div class="embed"><a class="embed-author" href="' + link('profile', person.id) + '">' + avatar(person, 'round') + '<strong>' + escape(person.name) + '</strong></a>' +
+  return '<div class="embed"><a class="embed-author" href="' + link(original.as_group ? 'group' : 'profile', person.id) + '">' + avatar(person, 'round') + '<strong>' + escape(person.name) + '</strong></a>' +
     '<a class="embed-time" href="' + link('post', original.id) + '"><time datetime="' + new Date(original.created).toISOString() + '">' + time(original.created) + '</time></a>' +
     content(original, { clamp: true }) + '</div>';
 }
 
 // ctx: { me, comments: Set<string> } — состояние раскрытых обсуждений.
 export function postCard(post, ctx) {
-  const data = idAttr(post.id), person = post.profile, own = person.id === ctx.me?.id;
+  const data = idAttr(post.id), person = post.profile;
   const repost = post.kind === 'repost';
   const detail = (post.group ? '<a href="' + link('group', post.group.id) + '">' + escape(post.group.name) + '</a> · ' : '') +
     '<a class="post-permalink" href="' + link('post', post.id) + '" aria-label="Открыть обсуждение публикации"><time datetime="' + new Date(post.created).toISOString() + '">' + time(post.created) + '</time></a>' +
@@ -101,13 +101,13 @@ export function postCard(post, ctx) {
   const shares = btn('repost', post.reposts || '', { symbol: 'repost', css: 'ghost' + (post.reposted ? ' reposted' : ''), data: data + ' aria-haspopup="dialog" aria-pressed="' + Boolean(post.reposted) + '"', label: post.reposted ? 'Вы поделились. Действия с репостом' : 'Поделиться' });
   const save = btn('save', '', { symbol: 'bookmark', css: 'ghost' + (post.bookmarked ? ' bookmarked' : ''), data: data + ' aria-haspopup="dialog" aria-pressed="' + post.bookmarked + '"', label: post.bookmarked ? 'Сохранено. Выбрать доски' : 'Сохранить' });
   const share = btn('share', '', { symbol: 'link', css: 'ghost', data, label: 'Ссылка на публикацию' });
-  const menu = own ? btn('post-menu', '', { symbol: 'more', css: 'icon-button', data, label: 'Действия с записью' }) : '';
+  const menu = post.canEdit || post.canDelete || post.canPin ? btn('post-menu', '', { symbol: 'more', css: 'icon-button', data, label: 'Действия с записью' }) : '';
   const lead = repost ? '<div class="repost-line">' + icon('repost', 14) + (post.quote ? 'Цитирует' : 'Поделился(-ась)') + '</div>' : '';
   const body = repost
     ? (post.body ? '<p class="post-copy preline">' + escape(post.body) + '</p>' : '') + embedded(post.original)
     : content(post, { clamp: true });
   return '<article class="post' + (repost ? ' is-repost' : '') + '" id="post-' + escape(post.id) + '"><div class="post-inner">' + lead +
-    '<div class="post-top">' + avatar(person, 'round') + '<div class="identity"><a href="' + link('profile', person.id) + '">' + escape(person.name) + '</a><div class="post-info">' + detail + '</div></div>' + menu + '</div>' +
+    '<div class="post-top">' + avatar(person, 'round') + '<div class="identity"><a href="' + link(post.as_group ? 'group' : 'profile', person.id) + '">' + escape(person.name) + '</a><div class="post-info">' + detail + '</div></div>' + menu + '</div>' +
     body + '<div class="post-actions">' + like + comments + shares + save + share + '</div></div>' +
     '<div class="comments" id="comments-' + escape(post.id) + '" hidden></div></article>';
 }

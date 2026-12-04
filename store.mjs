@@ -79,7 +79,7 @@ function seed(db) {
     profile.run('liza', 'Лиза Мороз', 'liza.moroz', 'Фотография и прогулки без маршрута.', 'blue');
     profile.run('misha', 'Миша Норд', 'nord', 'Пишу эмбиент и собираю полевые записи.', 'violet');
     profile.run('anya', 'Аня Ветрова', 'vetrova', 'Куратор «Тихого кадра».', 'amber');
-    const group = db.prepare('INSERT INTO groups VALUES (?, ?, ?, ?, ?, ?)');
+    const group = db.prepare('INSERT INTO groups (id, owner, name, bio, color, closed) VALUES (?, ?, ?, ?, ?, ?)');
     group.run('quiet-frame', 'anya', 'Тихий кадр', 'Фотография, тишина и внимание к деталям.', 'blue', 0);
     group.run('low-frequency', 'misha', 'Низкая частота', 'Эмбиент, экспериментальная музыка и полевые записи.', 'violet', 0);
     group.run('archive', 'liza', 'Архив среды', 'Заметки о городе и визуальной культуре.', 'amber', 0);
