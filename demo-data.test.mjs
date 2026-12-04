@@ -138,7 +138,7 @@ test('purge removes reposts of demo posts, demo boards and blocks (2.0 tables) a
   const directory = await legacyDatabase();
   try {
     const file = resolve(directory, 'cezeos.sqlite');
-    const db = new DatabaseSync(file);
+    const db = openStore(file);
     const now = Date.now();
     db.prepare("INSERT INTO posts (id, author, body, kind, created, repost_of) VALUES ('repost-of-demo', 'real-1', 'смотрите', 'repost', ?, 'after-rain')").run(now);
     db.prepare("INSERT INTO boards (id, owner, title, created) VALUES ('demo-board', 'anya', 'Демо', ?), ('real-board', 'real-1', 'Моя', ?)").run(now, now);

@@ -1,3 +1,5 @@
+import { tagsIn } from '../lib/tags.mjs';
+
 // Пронумерованные миграции схемы CeZeOs (CZ-DB-001).
 //
 // Версия хранится в PRAGMA user_version. Базовая схема v0 — таблицы из
@@ -212,6 +214,75 @@ export const migrations = [
       );
       CREATE INDEX community_log_cursor ON community_log (community, id DESC);
     `
+  },
+  {
+    version: 10,
+    name: 'discovery',
+    up: `
+      CREATE VIRTUAL TABLE profiles_search USING fts5(name,handle,content='profiles',tokenize='trigram');
+      CREATE VIRTUAL TABLE groups_search USING fts5(name,bio,content='groups',tokenize='trigram');
+      INSERT INTO profiles_search(profiles_search) VALUES ('rebuild');
+      INSERT INTO groups_search(groups_search) VALUES ('rebuild');
+      CREATE TRIGGER profiles_search_insert AFTER INSERT ON profiles BEGIN
+        INSERT INTO profiles_search(rowid,name,handle) VALUES(new.rowid,new.name,new.handle); END;
+      CREATE TRIGGER profiles_search_delete AFTER DELETE ON profiles BEGIN
+        INSERT INTO profiles_search(profiles_search,rowid,name,handle) VALUES('delete',old.rowid,old.name,old.handle); END;
+      CREATE TRIGGER profiles_search_update AFTER UPDATE OF name,handle ON profiles BEGIN
+        INSERT INTO profiles_search(profiles_search,rowid,name,handle) VALUES('delete',old.rowid,old.name,old.handle);
+        INSERT INTO profiles_search(rowid,name,handle) VALUES(new.rowid,new.name,new.handle); END;
+      CREATE TRIGGER groups_search_insert AFTER INSERT ON groups BEGIN
+        INSERT INTO groups_search(rowid,name,bio) VALUES(new.rowid,new.name,new.bio); END;
+      CREATE TRIGGER groups_search_delete AFTER DELETE ON groups BEGIN
+        INSERT INTO groups_search(groups_search,rowid,name,bio) VALUES('delete',old.rowid,old.name,old.bio); END;
+      CREATE TRIGGER groups_search_update AFTER UPDATE OF name,bio ON groups BEGIN
+        INSERT INTO groups_search(groups_search,rowid,name,bio) VALUES('delete',old.rowid,old.name,old.bio);
+        INSERT INTO groups_search(rowid,name,bio) VALUES(new.rowid,new.name,new.bio); END;
+      CREATE TABLE trending (post TEXT PRIMARY KEY REFERENCES posts(id) ON DELETE CASCADE, score INTEGER NOT NULL);
+      CREATE INDEX trending_rank ON trending(score DESC,post DESC);
+      CREATE TABLE notifications (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        actor TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, type TEXT NOT NULL, object TEXT NOT NULL,
+        count INTEGER NOT NULL, updated INTEGER NOT NULL, read_at INTEGER
+      );
+      CREATE UNIQUE INDEX notifications_unread ON notifications(recipient,type,object) WHERE read_at IS NULL;
+      CREATE INDEX notifications_recipient ON notifications(recipient,updated DESC,id DESC);
+      CREATE TABLE notification_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        actor TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, type TEXT NOT NULL,
+        object TEXT NOT NULL, created INTEGER NOT NULL
+      );
+      CREATE TRIGGER notify_comment AFTER INSERT ON comments BEGIN
+        INSERT INTO notification_jobs (recipient,actor,type,object,created)
+        SELECT coalesce(parent.author,p.author),new.author,'comment',p.id,new.created FROM posts p
+          LEFT JOIN comments parent ON parent.id=new.parent
+          WHERE p.id=new.post AND coalesce(parent.author,p.author)<>new.author; END;
+      CREATE TRIGGER notify_like AFTER INSERT ON reactions WHEN new.created IS NOT NULL BEGIN
+        INSERT INTO notification_jobs (recipient,actor,type,object,created)
+        SELECT author,new.member,'like',id,new.created FROM posts WHERE id=new.post AND author<>new.member; END;
+      CREATE TRIGGER notify_follow AFTER INSERT ON follows WHEN new.created IS NOT NULL AND new.target<>new.member BEGIN
+        INSERT INTO notification_jobs (recipient,actor,type,object,created) VALUES(new.target,new.member,'follow',new.target,new.created); END;
+      CREATE TRIGGER notify_repost AFTER INSERT ON posts WHEN new.repost_of IS NOT NULL BEGIN
+        INSERT INTO notification_jobs (recipient,actor,type,object,created)
+        SELECT author,new.author,'repost',id,new.created FROM posts WHERE id=new.repost_of AND author<>new.author; END;
+    `
+  },
+  {
+    version: 11,
+    name: 'hashtags',
+    up: `
+      CREATE TABLE hashtags (
+        tag TEXT NOT NULL, post TEXT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+        PRIMARY KEY (tag,post)
+      );
+      CREATE INDEX hashtags_post ON hashtags(post,tag);
+      INSERT INTO hashtags (tag,post)
+        SELECT j.value,p.id FROM posts p,json_each(cezeos_tags(p.title||' '||p.body)) j WHERE p.deleted IS NULL;
+      CREATE TRIGGER hashtags_insert AFTER INSERT ON posts WHEN new.deleted IS NULL BEGIN
+        INSERT INTO hashtags(tag,post) SELECT value,new.id FROM json_each(cezeos_tags(new.title||' '||new.body)); END;
+      CREATE TRIGGER hashtags_update AFTER UPDATE OF title,body,deleted ON posts BEGIN
+        DELETE FROM hashtags WHERE post=old.id;
+        INSERT INTO hashtags(tag,post) SELECT value,new.id FROM json_each(cezeos_tags(new.title||' '||new.body)) WHERE new.deleted IS NULL; END;
+    `
   }
 ];
 
@@ -230,6 +301,7 @@ export function pendingMigrations(db) {
 }
 
 export function migrate(db, log = () => {}) {
+  db.function('cezeos_tags', {deterministic:true},value=>JSON.stringify(tagsIn(value)));
   const applied = [];
   for (const migration of pendingMigrations(db)) {
     db.exec('BEGIN IMMEDIATE');
