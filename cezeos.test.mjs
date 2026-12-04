@@ -1,4 +1,4 @@
-import test, { before, after } from 'node:test';
+import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const root = dirname(fileURLToPath(import.meta.url));
 let server, directory, url;
 
-before(async () => {
+beforeEach(async () => {
   directory = await mkdtemp(resolve(root, 'data-test-'));
   server = spawn(process.execPath, ['server.mjs'], {
     cwd: root, env: { ...process.env, CEZEOS_DATA_DIR: directory, CEZEOS_PORT: '0', CEZEOS_ALLOW_DEMO: '1' }
@@ -20,7 +20,7 @@ before(async () => {
   assert.ok(url);
 });
 
-after(async () => {
+afterEach(async () => {
   if (server && server.exitCode === null) {
     const exited = once(server, 'exit');
     server.kill();
@@ -44,7 +44,11 @@ async function asUser(name) {
 }
 
 test('shell, demo sessions, media visibility, friends, reactions, and comments', async () => {
-  assert.match(await (await call('')).text(), /CeZeOs/);
+  const home = await (await call('')).text();
+  assert.match(home, /href="\/socials#feed"/);
+  assert.doesNotMatch(home, /after-rain\.png/);
+  assert.match(await (await call('socials')).text(), /src="\/app\.js"/);
+  await call('tokens.css');
   const seeded = await (await call('api/posts')).json();
   assert.equal(seeded.length, 3);
   for (const asset of ['assets/after-rain.png', 'assets/between-stations.wav', 'manifest.webmanifest']) {
@@ -55,7 +59,7 @@ test('shell, demo sessions, media visibility, friends, reactions, and comments',
   const a = await asUser('Первый автор'), b = await asUser('Второй автор');
   const response = await call('api/posts', {
     method: 'POST', cookie: a.cookie, status: 201,
-    data: { body: 'закрытое вложение', title: 'Запись', visibility: 'friends', media: { mime: 'audio/mpeg', data: 'SUQzBA==' } }
+    data: { body: 'закрытое вложение', title: 'Запись', visibility: 'friends', media: { mime: 'audio/mpeg', data: 'SUQzAQIDBA==' } /* ID3 + 4 байта: проверяется сигнатура */ }
   });
   const { id } = await response.json();
   await call('api/posts/' + id, { status: 404 });

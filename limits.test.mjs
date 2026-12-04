@@ -73,7 +73,7 @@ test('the server refuses a disguised file and a flood of writes', async () => {
     const fake = await send('api/posts', {
       title: 'не картинка', media: { mime: 'image/png', data: Buffer.from('<script>').toString('base64') }
     }, { Cookie: cookie });
-    assert.equal(fake.status, 400);
+    assert.equal(fake.status, 415);
 
     let limited;
     for (let i = 0; i < 80 && !limited; i++) {

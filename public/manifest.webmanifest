@@ -3,11 +3,11 @@
   "name": "CeZeOs",
   "short_name": "CeZeOs",
   "lang": "ru",
-  "start_url": "/",
+  "start_url": "/socials",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0c0f0d",
-  "theme_color": "#0c0f0d",
+  "background_color": "#101214",
+  "theme_color": "#101214",
   "icons": [
     {"src":"/assets/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
     {"src":"/assets/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}
