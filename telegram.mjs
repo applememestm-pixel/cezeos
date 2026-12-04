@@ -87,19 +87,22 @@ function redirect(res, location, cookies = []) {
 export function telegramLogin(config, authenticate) {
   const attempts = new Map();
   const callbackPath = '/api/auth/telegram/callback';
+  const loginError = (destination, reason) => destination === '/santa'
+    ? '/santa?auth=' + reason : '/socials?auth=' + reason + '#login';
   const callbackCookie = (value, age) => 'cezeos_telegram=' + value + '; Path=' + callbackPath +
     '; HttpOnly; SameSite=Lax; Max-Age=' + age + (config.secure ? '; Secure' : '');
   return async (req,res,url) => {
     const available = config && req.headers.host === config.host;
-    if (!available) return redirect(res, '/?auth=failed#login');
+    if (!available) return redirect(res, '/socials?auth=failed#login');
     const now = Math.floor(Date.now()/1000);
     if (url.pathname === '/api/auth/telegram/start') {
-      if (req.headers['sec-fetch-site'] === 'cross-site') return redirect(res, '/?auth=failed#login');
+      const destination = url.searchParams.get('next') === '/santa' ? '/santa' : '/socials#feed';
+      if (req.headers['sec-fetch-site'] === 'cross-site') return redirect(res, loginError(destination, 'failed'));
       for (const [id,attempt] of attempts) if (attempt.created + transactionAge <= now) attempts.delete(id);
-      if (attempts.size >= 1000) return redirect(res, '/?auth=failed#login');
+      if (attempts.size >= 1000) return redirect(res, loginError(destination, 'failed'));
       const state = secret();
       const cookie = secret();
-      const attempt = { browser: sha256(cookie).toString('hex'), codeVerifier: secret(), nonce: secret(), created: now };
+      const attempt = { browser: sha256(cookie).toString('hex'), codeVerifier: secret(), nonce: secret(), created: now, destination };
       attempts.set(state, attempt);
       const query = new URLSearchParams({
         redirect_uri: config.redirectUri, client_id: config.clientId, response_type: 'code',
@@ -113,14 +116,14 @@ export function telegramLogin(config, authenticate) {
     const browser = req.headers.cookie?.match(/(?:^|;\s*)cezeos_telegram=([-\w]{43})(?:;|$)/)?.[1];
     if (!attempt || attempt.created + transactionAge <= now || !browser ||
         !equalSecret(sha256(browser).toString('hex'), attempt.browser)) {
-      return redirect(res, '/?auth=failed#login');
+      return redirect(res, '/socials?auth=failed#login');
     }
 
     attempts.delete(state);
     const expiredCookie = callbackCookie('',0);
     const code = url.searchParams.get('code');
-    if (url.searchParams.get('error') === 'access_denied') return redirect(res, '/?auth=cancelled#login', [expiredCookie]);
-    if (!code || code.length > 2048) return redirect(res, '/?auth=failed#login', [expiredCookie]);
+    if (url.searchParams.get('error') === 'access_denied') return redirect(res, loginError(attempt.destination, 'cancelled'), [expiredCookie]);
+    if (!code || code.length > 2048) return redirect(res, loginError(attempt.destination, 'failed'), [expiredCookie]);
 
     try {
       const body = new URLSearchParams({
@@ -134,9 +137,9 @@ export function telegramLogin(config, authenticate) {
       ]);
       const profile = validateTelegramToken(token.id_token, jwks.keys, config, attempt, Math.floor(Date.now()/1000));
       const session = authenticate(profile);
-      return redirect(res, '/#feed', [expiredCookie, session]);
+      return redirect(res, attempt.destination, [expiredCookie, session]);
     } catch {
-      return redirect(res, '/?auth=failed#login', [expiredCookie]);
+      return redirect(res, loginError(attempt.destination, 'failed'), [expiredCookie]);
     }
   };
 }

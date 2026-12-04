@@ -12,3 +12,5 @@
 !wiki.mjs
 !public/
 !public/**
+!lib/
+!lib/**

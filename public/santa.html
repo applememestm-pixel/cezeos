@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/home.css">
+  <link rel="stylesheet" href="/santa.css">
+  <script type="module" src="/santa.js"></script>
+  <title>Тайный Санта · CeZeOs</title>
+</head>
+<body>
+  <header class="site-header"><div class="frame header-inner">
+    <a class="brand" href="/"><img src="/assets/icon.svg" width="36" height="36" alt="">CeZeOs</a>
+    <a href="/socials#login">Вход в CeZeOs</a>
+  </div></header>
+  <main class="santa frame">
+    <div class="santa-hero">
+      <span class="ornament" id="ornament" aria-hidden="true">❄</span>
+      <h1>Тайный Санта</h1>
+      <p class="intro">Сначала вишлист. Имя получателя откроется за сутки до обмена подарками.</p>
+    </div>
+    <p id="status" role="status">Загружаем обмены…</p>
+    <section id="login" hidden>
+      <p>Войдите в CeZeOs, чтобы участвовать в обмене.</p>
+      <a class="button primary" href="/api/auth/telegram/start?next=%2Fsanta" hidden id="telegram">Войти через Telegram</a>
+      <form id="demo" hidden>
+        <label>Имя <input name="name" required maxlength="45" autocomplete="nickname"></label>
+        <button class="button" type="submit">Войти в деморежиме</button>
+      </form>
+    </section>
+    <section id="invite" hidden>
+      <h2>Вас пригласили в обмен</h2>
+      <button class="button primary" id="join" type="button">Присоединиться</button>
+      <a class="button" href="/santa" id="skip-invite">К моим обменам</a>
+    </section>
+    <section id="dashboard" hidden>
+      <h2>Мои обмены</h2>
+      <ul id="exchanges"></ul>
+      <form id="create">
+        <label for="title">Название нового обмена</label>
+        <input id="title" name="title" required maxlength="100">
+        <div class="santa-fields">
+          <label>Лимит участников <input name="capacity" type="number" min="4" max="30" value="8" required></label>
+          <label>Дней до дарения <input name="duration" type="number" min="2" max="365" value="7" required></label>
+        </div>
+        <button class="button primary" type="submit">Создать обмен</button>
+      </form>
+    </section>
+    <section id="exchange" hidden>
+      <a href="/santa">Все обмены</a>
+      <h2 id="exchange-title"></h2>
+      <p id="count"></p>
+      <div id="organizer" hidden>
+        <label for="invite-link">Закрытая ссылка для друзей</label>
+        <input id="invite-link" type="url" readonly>
+        <button class="button primary" id="draw" type="button">Провести жеребьёвку</button>
+      </div>
+      <form id="wishes" hidden>
+        <label for="wish-text">Пожелания к подарку</label>
+        <textarea id="wish-text" aria-describedby="wish-hint" name="wishes" rows="4" maxlength="1000"></textarea>
+        <p id="wish-hint">Оставьте пожелания без имён, ников и контактов.</p>
+        <button class="button" type="submit">Сохранить</button>
+      </form>
+      <button class="button" id="leave" type="button" hidden>Покинуть обмен</button>
+      <div id="result" hidden>
+        <h3>Ваше назначение</h3>
+        <p id="dates"></p>
+        <p id="recipient"></p>
+        <p id="recipient-wishes"></p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,4 +1,4 @@
-const cacheName = 'cezeos-shell-v7';
+const cacheName = 'cezeos-shell-v8';
 const shell = ['/', '/socials', '/home.css', '/home.js', '/tokens.css', '/style.css', '/app.js', '/icons.js', '/controls.js', '/assets/aquamarine.png', '/assets/icon.svg', '/assets/icon-192.png', '/assets/icon-512.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {
