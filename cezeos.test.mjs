@@ -1,4 +1,4 @@
-import test, { before, after } from 'node:test';
+import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const root = dirname(fileURLToPath(import.meta.url));
 let server, directory, url;
 
-before(async () => {
+beforeEach(async () => {
   directory = await mkdtemp(resolve(root, 'data-test-'));
   server = spawn(process.execPath, ['server.mjs'], {
     cwd: root, env: { ...process.env, CEZEOS_DATA_DIR: directory, CEZEOS_PORT: '0', CEZEOS_ALLOW_DEMO: '1' }
@@ -20,7 +20,7 @@ before(async () => {
   assert.ok(url);
 });
 
-after(async () => {
+afterEach(async () => {
   if (server && server.exitCode === null) {
     const exited = once(server, 'exit');
     server.kill();

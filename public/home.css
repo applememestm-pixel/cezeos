@@ -102,3 +102,5 @@ footer { display: flex; gap: 1.25rem; border-top: 1px solid var(--line); padding
   .project { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
   .project .button { grid-column: 2; justify-self: start; }
 }
+
+.project + .project { margin-top: .65rem; }
