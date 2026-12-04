@@ -55,7 +55,7 @@ test('shell, demo sessions, media visibility, friends, reactions, and comments',
   const a = await asUser('Первый автор'), b = await asUser('Второй автор');
   const response = await call('api/posts', {
     method: 'POST', cookie: a.cookie, status: 201,
-    data: { body: 'закрытое вложение', title: 'Запись', visibility: 'friends', media: { mime: 'audio/mpeg', data: 'SUQzBA==' } }
+    data: { body: 'закрытое вложение', title: 'Запись', visibility: 'friends', media: { mime: 'audio/mpeg', data: 'SUQzAQIDBA==' } /* ID3 + 4 байта: проверяется сигнатура */ }
   });
   const { id } = await response.json();
   await call('api/posts/' + id, { status: 404 });

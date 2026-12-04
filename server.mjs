@@ -8,33 +8,32 @@ import { telegramSettings, telegramLogin } from './telegram.mjs';
 import { openRegion } from './region.mjs';
 import { createGovernance } from './governance.mjs';
 import { createEcosystem } from './ecosystem.mjs';
-import { rateLimiter, uploadSlots, clientAddress, matchesType } from './limits.mjs';
+import { uploadSlots } from './limits.mjs';
 import { createWiki } from './wiki.mjs';
+import { createAccess, decodeCursor, encodeCursor } from './lib/access.mjs';
+import { createPosts } from './lib/posts.mjs';
+import { createMedia } from './lib/media.mjs';
+import { createBoards } from './lib/boards.mjs';
+import { createSocial } from './lib/social.mjs';
+import { createAddressing, createLimiter, limitClass } from './lib/limits.mjs';
+import { assertDemoStartupSafe, demoRequested, demoRequestAllowed } from './demo.mjs';
 
 const root = fileURLToPath(new URL('./public/', import.meta.url));
 const data = resolve(process.env.CEZEOS_DATA_DIR || fileURLToPath(new URL('./data/', import.meta.url)));
-const maxMedia = 24 * 1024 * 1024;
+// Тело JSON с вложением в base64 (формат до 2.0): 24 МиБ файла + запас.
+const legacyBody = Math.ceil(24 * 1024 * 1024 / 3) * 4 + 65536;
 const telegramConfig = telegramSettings(process.env);
 const sessionAge = 30 * 24 * 60 * 60;
 const loopbackHost = /^(localhost|127\.0\.0\.1)(:\d+)?$/;
-const demoAllowed = process.env.CEZEOS_ALLOW_DEMO === '1';
-const loopbackPeer = (address) => address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+// До открытия базы: openStore записывает демоданные при CEZEOS_ALLOW_DEMO=1.
+assertDemoStartupSafe(process.env);
+const demoAllowed = demoRequested(process.env);
 const assets = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp',
   '.svg': 'image/svg+xml', '.wav': 'audio/wav', '.json': 'application/json',
   '.webmanifest': 'application/manifest+json'
 };
-const formats = {
-  'image/jpeg': 'photo', 'image/png': 'photo', 'image/webp': 'photo',
-  'audio/mpeg': 'audio', 'audio/ogg': 'audio', 'audio/wav': 'audio', 'audio/x-wav': 'audio',
-  'video/mp4': 'video', 'video/webm': 'video'
-};
-const workTypes = new Set(['Оригинал', 'Чужая запись', 'Кавер', 'Ремикс', 'Сэмпл', 'Совместная работа']);
-// CZ-SEC-003. Writes are counted per account, or per address before sign-in.
-const memberWrites = rateLimiter({ burst: 60, perSecond: 1 });
-const guestWrites = rateLimiter({ burst: 20, perSecond: 0.2 });
-// A post with a file is held in memory whole (up to about 32 MiB each).
 const largeBody = 256 * 1024;
 const enterUpload = uploadSlots({ total: 4, each: 2 });
 
@@ -52,13 +51,6 @@ const wiki = createWiki(db, { getGroup: id => getGroup(id), membership: (m, g) =
 const release = JSON.parse(readFileSync(new URL('./package.json', import.meta.url))).version;
 const androidCertificates = (process.env.CEZEOS_ANDROID_SHA256 || '').split(',').map(value=>value.trim().toUpperCase()).filter(Boolean);
 if (androidCertificates.some(value=>!/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(value))) throw new Error('Некорректный SHA-256 сертификата Android.');
-db.exec(`
-  CREATE TABLE IF NOT EXISTS attachments (post TEXT PRIMARY KEY REFERENCES posts ON DELETE CASCADE, bytes BLOB NOT NULL);
-  CREATE TABLE IF NOT EXISTS telegram_accounts (
-    client_id TEXT NOT NULL, subject TEXT NOT NULL, profile TEXT NOT NULL REFERENCES profiles,
-    PRIMARY KEY (client_id, subject)
-  );
-`);
 
 function problem(status, message) {
   return Object.assign(new Error(message), { status });
@@ -125,7 +117,7 @@ const handleTelegram = telegramLogin(telegramConfig, account => transaction(() =
     .get(telegramConfig.clientId, account.subject)?.profile;
   if (!member) {
     member = randomUUID();
-    db.prepare('INSERT INTO profiles VALUES (?, ?, ?, ?, ?)').run(member, account.name, 'author.' + member, '', 'mint');
+    db.prepare('INSERT INTO profiles (id, name, handle, bio, color, created) VALUES (?, ?, ?, ?, ?, ?)').run(member, account.name, 'author.' + member, '', 'mint', Date.now());
     db.prepare('INSERT INTO telegram_accounts VALUES (?, ?, ?)').run(telegramConfig.clientId, account.subject, member);
   }
   return issueSession(member, telegramConfig.secure);
@@ -144,41 +136,24 @@ function profile(id) {
   return user && {...user, aquamarine:ecosystem.view(id).linked};
 }
 
-function friendship(viewer, target) {
-  return db.prepare(`SELECT * FROM friendships WHERE (requester = ? AND recipient = ?) OR
-    (requester = ? AND recipient = ?)`).get(viewer, target, target, viewer);
-}
+const access = createAccess(db);
+const { canRead, getGroup, membership, friendship } = access;
+const clientAddress = createAddressing(process.env);
+const takeToken = createLimiter();
+const media = createMedia(db, data);
+const posts = createPosts(db, { access, media });
+const boards = createBoards(db, { posts, access });
+const social = createSocial(db, { posts, access });
+// Неопубликованные загрузки старше часа удаляются.
+media.sweep().catch(console.error);
+setInterval(() => media.sweep().catch(console.error), 3600_000).unref();
 
-function membership(member, group) {
-  return db.prepare('SELECT status FROM memberships WHERE member = ? AND group_id = ?').get(member, group)?.status;
-}
-
-function getGroup(id) {
-  return db.prepare('SELECT * FROM groups WHERE id = ?').get(id);
-}
-
-function canRead(post, member) {
-  if (!post) return false;
-  if (post.author === member) return true;
-  const group = post.group_id && getGroup(post.group_id);
-  if (group?.closed && (!member || membership(member, group.id) !== 'member')) return false;
-  if (post.visibility === 'public') return true;
-  if (!member) return false;
-  return post.visibility === 'members' || (post.visibility === 'friends' && friendship(member, post.author)?.status === 'accepted');
-}
-
-function serializePost(post, member) {
-  const { media_path, media_mime, ...entry } = post;
-  return {
-    ...entry,
-    media: media_path ?? (media_mime ? '/api/media/' + post.id : null),
-    profile: profile(post.author),
-    group: post.group_id ? getGroup(post.group_id) : null,
-    likes: db.prepare('SELECT count(*) AS n FROM reactions WHERE post = ?').get(post.id).n,
-    liked: Boolean(member && db.prepare('SELECT 1 FROM reactions WHERE post = ? AND member = ?').get(post.id, member)),
-    bookmarked: Boolean(member && db.prepare('SELECT 1 FROM bookmarks WHERE member = ? AND post = ?').get(member,post.id)),
-    comments: db.prepare('SELECT count(*) AS n FROM comments WHERE post = ?').get(post.id).n
-  };
+// Файл post_media доступен тем, кто вправе читать запись; аватар и обложка —
+// всем; неопубликованная загрузка — только владельцу.
+function mediaReadable(row, member) {
+  if (row.post) return canRead(db.prepare('SELECT * FROM posts WHERE id = ?').get(row.post), member);
+  if (db.prepare('SELECT 1 FROM profiles WHERE avatar = ? OR cover = ?').get(row.id, row.id)) return true;
+  return row.owner === member;
 }
 
 function groupSummary(group, member) {
@@ -219,22 +194,27 @@ function mediaResponse(req, res, bytes, mime) {
 
 async function api(req, res, url) {
   const method = req.method;
-  const path = url.pathname.split('/').slice(2);
+  const path = url.pathname.split('/').slice(2).map(part => { try { return decodeURIComponent(part); } catch { return part; } });
   const [resource, id, action] = path;
   const { member, key } = memberFor(req);
+  // CZ-SEC-003: лимит по участнику, для гостей и входа — по адресу клиента.
+  const length = req.headers['content-length'];
+  const bulky = length === undefined ? req.headers['transfer-encoding'] !== undefined : Number(length) > 65536;
+  const kind = limitClass(method, resource, id, action, bulky);
+  const wait = takeToken(kind, member && kind !== 'auth' ? 'm:' + member : 'a:' + clientAddress(req));
+  if (wait) {
+    res.setHeader('Retry-After', String(wait));
+    throw problem(429, 'Слишком много запросов. Повторите через ' + wait + ' с.');
+  }
   const publicOrigin = req.headers.host === region.host ? region.descriptor.origin : null;
   const providerOrigin = telegramConfig && req.headers.host === telegramConfig.host ? telegramConfig.origin : null;
   const secureSession = publicOrigin?.startsWith('https:') ?? false;
   // CZ-SEC-001: demo sign-in (an account with no login at all) only when the
   // operator turned it on explicitly AND the connection really comes from this
-  // machine. The Host header alone was spoofable: `Host: localhost` from any
-  // address opened it on a bare `node server.mjs` bound to 0.0.0.0.
-  const demo = demoAllowed && loopbackHost.test(req.headers.host || '') && loopbackPeer(req.socket.remoteAddress);
-  // Reading is free; signing in through a provider creates accounts, so it counts.
-  if (resource === 'auth' || (method !== 'GET' && method !== 'HEAD')) {
-    if (member) memberWrites(member);
-    else guestWrites(clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for']));
-  }
+  // machine directly. A request with forwarding headers came through a reverse
+  // proxy (Caddy, nginx…) whose own TCP peer is loopback; X-Forwarded-For and
+  // similar values are never trusted to name the client. See demo.mjs.
+  const demo = demoRequestAllowed(demoAllowed, req);
   if (method === 'GET' && resource === 'auth' && id === 'telegram' && ['start','callback'].includes(action) && path.length === 3) {
     return handleTelegram(req, res, url);
   }
@@ -242,7 +222,7 @@ async function api(req, res, url) {
     const origin = req.headers.origin;
     if (origin && origin !== (publicOrigin || `http://${req.headers.host}`)) throw problem(403, 'Недопустимый источник запроса.');
     if (req.headers['sec-fetch-site'] === 'cross-site') throw problem(403, 'Недопустимый источник запроса.');
-    if (!req.headers['content-type']?.startsWith('application/json')) throw problem(415, 'Ожидается JSON.');
+    if (!(resource === 'uploads' && method === 'PUT') && !req.headers['content-type']?.startsWith('application/json')) throw problem(415, 'Ожидается JSON.');
   }
 
   if (method === 'GET' && resource === 'regions' && path.length <= 2) {
@@ -298,7 +278,7 @@ async function api(req, res, url) {
     if (!name) throw problem(400, 'Укажите имя.');
     const user = randomUUID();
     const cookie = transaction(() => {
-      db.prepare('INSERT INTO profiles VALUES (?, ?, ?, ?, ?)').run(user, name, 'author.' + user.slice(0, 8), '', 'mint');
+      db.prepare('INSERT INTO profiles (id, name, handle, bio, color, created) VALUES (?, ?, ?, ?, ?, ?)').run(user, name, 'author.' + user.slice(0, 8), '', 'mint', Date.now());
       return issueSession(user, secureSession);
     });
     res.setHeader('Set-Cookie', cookie);
@@ -310,166 +290,183 @@ async function api(req, res, url) {
     return json(res, { profile: null });
   }
 
+  if (resource === 'uploads' && !id && method === 'PUT') {
+    needMember(member);
+    const release = enterUpload(member);
+    try {
+      return json(res, await media.receive(req, member, Object.fromEntries(url.searchParams)), 201);
+    } finally {
+      release();
+    }
+  }
+  if (resource === 'm' && id && ['GET', 'HEAD'].includes(method)) {
+    const row = db.prepare('SELECT * FROM post_media WHERE id = ?').get(id);
+    if (!row || row.kind === 'link' || !mediaReadable(row, member)) throw problem(404, 'Файл недоступен.');
+    return media.send(req, res, row);
+  }
+
   if (resource === 'bookmarks' && !id && method === 'GET') {
     needMember(member);
-    const saved = db.prepare(`SELECT p.* FROM bookmarks b JOIN posts p ON p.id=b.post
-      WHERE b.member=? ORDER BY b.saved DESC,p.id DESC`).iterate(member);
-    const result=[];
-    for (const entry of saved) {
-      if (!canRead(entry,member)) continue;
-      result.push(serializePost(entry,member));
-      if (result.length===60) break;
+    return json(res, boards.items('saved:' + member, member, { limit: 60 }).posts);
+  }
+
+  if (resource === 'boards') {
+    if (!id && method === 'GET') {
+      const owner = url.searchParams.get('owner');
+      const target = owner === 'me' ? needMember(member) : owner;
+      if (!target) throw problem(400, 'Укажите владельца.');
+      return json(res, boards.list(target, member));
     }
-    return json(res,result);
+    if (!id && method === 'POST') { needMember(member); return json(res, boards.create(member, await payload(req)), 201); }
+    if (id && !action && method === 'GET') {
+      return json(res, boards.items(id, member, Object.fromEntries(['cursor', 'limit'].map(name => [name, url.searchParams.get(name) || '']))));
+    }
+    if (id && !action && method === 'PATCH') { needMember(member); return json(res, boards.update(member, id, await payload(req))); }
+    if (id && !action && method === 'DELETE') { needMember(member); return json(res, boards.remove(member, id)); }
+    if (id && action === 'items' && method === 'PUT') {
+      needMember(member);
+      const input = await payload(req);
+      if (typeof input.post !== 'string') throw problem(400, 'Укажите запись.');
+      return json(res, boards.setItem(member, id, input.post, input.active));
+    }
+  }
+
+  if (resource === 'blocks' && !id && method === 'GET') {
+    needMember(member);
+    return json(res, social.blocks(member));
   }
 
   if (resource === 'posts' && !id && method === 'GET') {
-    const mode = url.searchParams.get('mode');
-    const kind = url.searchParams.get('kind');
-    const group = url.searchParams.get('group');
-    const author = url.searchParams.get('author');
-    const query = url.searchParams.get('q')?.toLocaleLowerCase('ru') || '';
-    const filters = [], values = [];
-    for (const [column, value] of [['kind', kind], ['group_id', group], ['author', author]]) {
-      if (value) { filters.push(column + ' = ?'); values.push(value); }
-    }
-    if (mode === 'work') filters.push("kind != 'text'");
-    if (mode === 'groups') filters.push('group_id IS NOT NULL');
-    const order = author || group ? 'pinned DESC, created DESC' : 'created DESC';
-    const where = filters.length ? ' WHERE ' + filters.join(' AND ') : '';
-    const rows = db.prepare('SELECT * FROM posts' + where + ' ORDER BY ' + order).iterate(...values);
-    const result = [];
-    for (const row of rows) {
-      if (!canRead(row, member)) continue;
-      if (mode === 'social' && (!member || (row.author !== member &&
-          !db.prepare('SELECT 1 FROM follows WHERE member = ? AND target = ?').get(member, row.author) &&
-          friendship(member, row.author)?.status !== 'accepted'))) continue;
-      if (query && ![row.body, row.title, row.credit].some(field => field.toLocaleLowerCase('ru').includes(query))) continue;
-      result.push(serializePost(row, member));
-      if (result.length === 60) break;
-    }
-    return json(res, result);
+    const filters = Object.fromEntries(['mode', 'kind', 'scope', 'group', 'author', 'q', 'cursor', 'limit']
+      .map(name => [name, url.searchParams.get(name) || '']));
+    const page = posts.list(filters, member);
+    if (page.error) throw problem(400, page.error);
+    // Тело остаётся массивом (совместимость с уже установленными клиентами),
+    // позиция следующей страницы — в заголовке.
+    if (page.next) res.setHeader('X-Next-Cursor', page.next);
+    return json(res, page.posts);
   }
   if (resource === 'posts' && !id && method === 'POST') {
     needMember(member);
     const length = Number(req.headers['content-length'] ?? Infinity);
     const release = length > largeBody ? enterUpload(member) : null;
     try {
-      const input = await payload(req, Math.ceil(maxMedia / 3) * 4 + 65536);
-      const body = clean(input.body, 4000);
-      const title = clean(input.title, 120);
-      const credit = clean(input.credit, 150);
-      const group = input.group || null;
-      if (group && (typeof group !== 'string' || membership(member, group) !== 'member')) {
-        throw problem(403, 'Для публикации нужно вступить в сообщество.');
-      }
-      const visibility = input.visibility || 'public';
-      if (!['public', 'members', 'friends', 'private'].includes(visibility)) throw problem(400, 'Неизвестный режим видимости.');
-      const mime = input.media?.mime;
-      const kind = mime ? (typeof mime === 'string' && Object.hasOwn(formats, mime) ? formats[mime] : null) : input.article === true ? 'article' : 'text';
-      if ((input.media && !mime) || !kind) throw problem(400, 'Формат вложения не поддерживается.');
-      if (!body && !mime) throw problem(400, 'Введите текст или добавьте вложение.');
-      if ((mime || kind === 'article') && !title) throw problem(400, 'Укажите название.');
-      const workType = workTypes.has(input.workType) ? input.workType : 'Оригинал';
-      const id = randomUUID();
-      const bytes = mime && typeof input.media.data === 'string' ? Buffer.from(input.media.data, 'base64') : null;
-      if (mime && (!bytes?.length || bytes.length > maxMedia)) throw problem(413, 'Размер вложения должен быть до 24 МиБ.');
-      if (mime && !matchesType(mime, bytes)) throw problem(400, 'Содержимое файла не соответствует его формату.');
-      transaction(() => {
-        db.prepare(`INSERT INTO posts (id, author, group_id, body, kind, title, credit, work_type, media_mime, visibility, created)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, member, group, body, kind, title, credit || (mime ? 'Автор неизвестен' : ''), workType, mime || null, visibility, Date.now());
-        if (bytes) db.prepare('INSERT INTO attachments VALUES (?, ?)').run(id, bytes);
-      });
-      return json(res, { id }, 201);
+      return json(res, await posts.create(member, await payload(req, legacyBody)), 201);
     } finally {
       release?.();
     }
   }
+  if (resource === 'comments' && id && method === 'DELETE') {
+    needMember(member);
+    const comment = db.prepare('SELECT * FROM comments WHERE id = ?').get(id);
+    const parent = comment && db.prepare('SELECT * FROM posts WHERE id = ?').get(comment.post);
+    if (!comment || !canRead(parent, member)) throw problem(404, 'Комментарий не найден.');
+    if (comment.author !== member && parent.author !== member) throw problem(403, 'Удалить комментарий может его автор или автор записи.');
+    db.prepare('DELETE FROM comments WHERE id = ?').run(id);
+    return json(res, { ok: true });
+  }
   if ((resource === 'posts' || resource === 'media') && id) {
-    const post = db.prepare('SELECT * FROM posts WHERE id = ?').get(id);
+    const post = db.prepare('SELECT rowid, * FROM posts WHERE id = ?').get(id);
     if (!canRead(post, member)) throw problem(404, 'Публикация недоступна.');
     if (resource === 'media' && ['GET', 'HEAD'].includes(method)) {
+      // Адрес до 2.0: /api/media/<запись>. BLOB старой таблицы или первый файл записи.
       const attachment = db.prepare('SELECT bytes FROM attachments WHERE post = ?').get(id);
-      if (!attachment) throw problem(404, 'Файл недоступен.');
-      return mediaResponse(req, res, attachment.bytes, post.media_mime);
+      if (attachment) return mediaResponse(req, res, attachment.bytes, post.media_mime);
+      const file = db.prepare("SELECT * FROM post_media WHERE post = ? AND purpose = 'attachment' AND kind <> 'link' ORDER BY position LIMIT 1").get(id);
+      if (!file) throw problem(404, 'Файл недоступен.');
+      return media.send(req, res, file);
     }
-    if (resource === 'posts' && !action && method === 'GET') return json(res, serializePost(post, member));
+    if (resource === 'posts' && !action && method === 'GET') return json(res, posts.one(id, member));
     if (resource === 'posts' && action === 'comments' && method === 'GET') {
-      const comments = db.prepare('SELECT * FROM comments WHERE post = ? ORDER BY created LIMIT 200').all(id);
-      return json(res, comments.map(comment => ({ ...comment, profile: profile(comment.author) })));
+      const cursor = decodeCursor(url.searchParams.get('cursor'));
+      if (cursor === undefined) throw problem(400, 'Некорректный курсор.');
+      const limit = Math.min(50, Math.max(1, Number.parseInt(url.searchParams.get('limit'), 10) || 20));
+      const rows = db.prepare(`SELECT * FROM comments WHERE post = :post ${cursor ? 'AND (created > :c OR (created = :c AND id > :i))' : ''}
+        ORDER BY created, id LIMIT ${limit + 1}`).all({ post: id, ...(cursor ? { c: cursor.created, i: cursor.id } : {}) });
+      const page = rows.slice(0, limit);
+      const authors = posts.profiles([...new Set(page.map(comment => comment.author))]);
+      if (rows.length > limit) res.setHeader('X-Next-Cursor', encodeCursor(page.at(-1)));
+      return json(res, page.map(comment => ({ ...comment, profile: authors.get(comment.author) })));
+    }
+    if (resource === 'posts' && action === 'boards' && method === 'GET') {
+      needMember(member);
+      return json(res, boards.placements(member, id));
     }
     if (resource === 'posts' && method !== 'GET') {
       needMember(member);
       if (action === 'bookmark' && method === 'POST') {
         const { active }=await payload(req);
         if (typeof active!=='boolean') throw problem(400,'Укажите состояние закладки.');
-        const latest=db.prepare('SELECT * FROM posts WHERE id=?').get(id);
-        if (!canRead(latest,member)) throw problem(404,'Публикация недоступна.');
         if (active) db.prepare('INSERT OR IGNORE INTO bookmarks VALUES (?,?,?)').run(member,id,Date.now());
         else db.prepare('DELETE FROM bookmarks WHERE member=? AND post=?').run(member,id);
         return json(res,{bookmarked:active});
       }
       if (action === 'like' && method === 'POST') {
         const input = await payload(req);
-        if (input.active === true) db.prepare('INSERT OR IGNORE INTO reactions VALUES (?, ?)').run(member, id);
+        if (input.active === true) db.prepare('INSERT OR IGNORE INTO reactions (member, post, created) VALUES (?, ?, ?)').run(member, id, Date.now());
         if (input.active === false) db.prepare('DELETE FROM reactions WHERE member = ? AND post = ?').run(member, id);
-        return json(res, serializePost(post, member));
+        return json(res, posts.one(id, member));
       }
+      if (action === 'repost' && method === 'POST') {
+        const result = posts.repost(member, id, await payload(req));
+        return json(res, { id: result.id, post: posts.one(result.id, member) }, result.created ? 201 : 200);
+      }
+      if (action === 'repost' && method === 'DELETE') return json(res, await posts.unrepost(member, id));
       if (action === 'comments' && method === 'POST') {
         const body = clean((await payload(req)).body, 1000);
         if (!body) throw problem(400, 'Введите комментарий.');
-        db.prepare('INSERT INTO comments VALUES (?, ?, ?, ?, ?)').run(randomUUID(), id, member, body, Date.now());
-        return json(res, { ok: true }, 201);
+        const comment = randomUUID();
+        db.prepare('INSERT INTO comments VALUES (?, ?, ?, ?, ?)').run(comment, id, member, body, Date.now());
+        return json(res, { ok: true, id: comment }, 201);
       }
       if (!action && ['PATCH', 'DELETE'].includes(method)) {
         if (post.author !== member) throw problem(403, 'Изменения доступны автору.');
-        if (method === 'DELETE') {
-          db.prepare('DELETE FROM posts WHERE id = ?').run(id);
-        } else {
-          const input = await payload(req);
-          const body = input.body === undefined ? post.body : clean(input.body, 4000);
-          if (!body && !post.media_path && !post.media_mime) throw problem(400, 'Введите текст записи.');
-          db.prepare('UPDATE posts SET body = ?, pinned = ? WHERE id = ?').run(body, typeof input.pinned === 'boolean' ? Number(input.pinned) : post.pinned, id);
-        }
+        if (method === 'DELETE') await posts.remove(post);
+        else posts.update(member, post, await payload(req));
         return json(res, { ok: true });
       }
     }
   }
 
   if (resource === 'profiles' && !id && method === 'GET') {
-    const query = url.searchParams.get('q')?.toLocaleLowerCase('ru') || '';
-    return json(res, db.prepare('SELECT * FROM profiles ORDER BY name').all()
-      .filter(person => [person.name, person.handle].some(value => value.toLocaleLowerCase('ru').includes(query)))
-      .slice(0, 60).map(person => ({
-        ...person, following: Boolean(member && db.prepare('SELECT 1 FROM follows WHERE member = ? AND target = ?').get(member, person.id)),
-        friendship: member ? friendship(member, person.id) : null
-      })));
+    // CZ-PERF-002: фильтр и LIMIT в SQL, отметки участника — пакетно.
+    const query = (url.searchParams.get('q') || '').toLocaleLowerCase('ru');
+    if (query.length > 100) throw problem(400, 'Слишком длинный запрос.');
+    const people = db.prepare(`SELECT * FROM profiles
+      WHERE :q = '' OR instr(ru_lower(name), :q) > 0 OR instr(ru_lower(handle), :q) > 0
+      ORDER BY name LIMIT 60`).all({ q: query });
+    const ids = people.map(person => person.id);
+    const list = ids.map(() => '?').join(',');
+    const following = new Set(member && ids.length ? db.prepare(`SELECT target FROM follows WHERE member = ? AND target IN (${list})`)
+      .all(member, ...ids).map(row => row.target) : []);
+    const edges = new Map(member && ids.length ? db.prepare(`SELECT * FROM friendships
+      WHERE (requester = ? AND recipient IN (${list})) OR (recipient = ? AND requester IN (${list}))`)
+      .all(member, ...ids, member, ...ids).map(edge => [edge.requester === member ? edge.recipient : edge.requester, edge]) : []);
+    return json(res, people.map(person => ({
+      ...person, following: following.has(person.id), friendship: member ? edges.get(person.id) ?? null : null
+    })));
   }
   if (resource === 'profiles' && id) {
-    const target = profile(id);
+    const target = social.view(id, member);
     if (!target) throw problem(404, 'Профиль не найден.');
-    if (!action && method === 'GET') {
-      const following = Boolean(member && db.prepare('SELECT 1 FROM follows WHERE member = ? AND target = ?').get(member, id));
-      return json(res, { ...target, following, friendship: member ? friendship(member, id) : null });
+    if (!action && method === 'GET') return json(res, target);
+    if (['followers', 'following'].includes(action) && method === 'GET') {
+      const page = social.people(id, action, member, Object.fromEntries(['cursor', 'limit'].map(name => [name, url.searchParams.get(name) || ''])));
+      if (page.next) res.setHeader('X-Next-Cursor', page.next);
+      return json(res, page.people);
     }
     needMember(member);
-    if (!action && method === 'PATCH' && id === member) {
-      const input = await payload(req);
-      const name = clean(input.name, 45);
-      if (!name) throw problem(400, 'Укажите имя.');
-      db.prepare('UPDATE profiles SET name = ?, bio = ? WHERE id = ?').run(name, clean(input.bio, 350), id);
-      return json(res, profile(id));
+    if (!action && method === 'PATCH') {
+      if (id !== member) throw problem(403, 'Профиль может изменить только его владелец.');
+      return json(res, social.edit(member, await payload(req), media));
     }
-    if (action === 'follow' && method === 'POST' && id !== member) {
-      const input = await payload(req);
-      if (input.active) db.prepare('INSERT OR IGNORE INTO follows VALUES (?, ?)').run(member, id);
-      else db.prepare('DELETE FROM follows WHERE member = ? AND target = ?').run(member, id);
-      return json(res, { ok: true });
-    }
+    if (action === 'follow' && method === 'POST' && id !== member) return json(res, social.follow(member, id, Boolean((await payload(req)).active)));
+    if (action === 'block' && method === 'POST' && id !== member) return json(res, social.block(member, id, (await payload(req)).active === true));
     if (action === 'friend' && method === 'POST' && id !== member) {
       const input = await payload(req);
       const old = friendship(member, id);
       if (!old && input.command === 'request') {
+        if (access.blocked(member, id)) throw problem(403, 'Заявка недоступна.');
         db.prepare("INSERT INTO friendships VALUES (?, ?, 'pending')").run(member, id);
       }
       if (old?.recipient === member && old.status === 'pending' && input.command === 'accept') {

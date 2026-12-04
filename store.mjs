@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { migrate } from './db/migrations.mjs';
 
 export function openStore(path) {
   const db = new DatabaseSync(path);
@@ -53,7 +54,16 @@ export function openStore(path) {
     );
     CREATE INDEX IF NOT EXISTS posts_chronology ON posts (created DESC);
     CREATE INDEX IF NOT EXISTS comments_post ON comments (post, created);
+    CREATE TABLE IF NOT EXISTS attachments (post TEXT PRIMARY KEY REFERENCES posts ON DELETE CASCADE, bytes BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS telegram_accounts (
+      client_id TEXT NOT NULL, subject TEXT NOT NULL, profile TEXT NOT NULL REFERENCES profiles,
+      PRIMARY KEY (client_id, subject)
+    );
   `);
+  // Поиск без учёта регистра для русского текста: встроенный lower() SQLite
+  // понимает только ASCII.
+  db.function('ru_lower', { deterministic: true }, value => typeof value === 'string' ? value.toLocaleLowerCase('ru') : value);
+  migrate(db, message => console.error(message));
   // Sample people, groups and posts only for demos and tests (CZ-SEC-001):
   // they were written into every new production database. Databases that
   // already have them keep them — the operator removes them by hand.
@@ -65,7 +75,7 @@ export function openStore(path) {
 function seed(db) {
   db.exec('BEGIN');
   try {
-    const profile = db.prepare('INSERT INTO profiles VALUES (?, ?, ?, ?, ?)');
+    const profile = db.prepare('INSERT INTO profiles (id, name, handle, bio, color) VALUES (?, ?, ?, ?, ?)');
     profile.run('liza', 'Лиза Мороз', 'liza.moroz', 'Фотография и прогулки без маршрута.', 'blue');
     profile.run('misha', 'Миша Норд', 'nord', 'Пишу эмбиент и собираю полевые записи.', 'violet');
     profile.run('anya', 'Аня Ветрова', 'vetrova', 'Куратор «Тихого кадра».', 'amber');
@@ -84,8 +94,8 @@ function seed(db) {
     post.run('after-rain', 'liza', 'quiet-frame', 'После дождя город на несколько минут становится совсем другим.\nВчерашний кадр из серии «Тишина между домами».', 'photo', 'Тишина между домами', 'Лиза Мороз', '/assets/after-rain.png', now - 3600000);
     post.run('nord-track', 'misha', 'low-frequency', 'Собрал короткую зарисовку из полевых записей и синтезатора.', 'audio', 'Между станциями', 'Миша Норд', '/assets/between-stations.wav', now - 7200000);
     post.run('archive-note', 'anya', null, 'Какие небольшие независимые фотопроекты вы читаете? Собираю список для энциклопедии CeZeOs.', 'text', '', '', null, now - 10800000);
-    db.prepare('INSERT INTO reactions VALUES (?, ?)').run('misha', 'after-rain');
-    db.prepare('INSERT INTO reactions VALUES (?, ?)').run('anya', 'after-rain');
+    db.prepare('INSERT INTO reactions (member, post) VALUES (?, ?)').run('misha', 'after-rain');
+    db.prepare('INSERT INTO reactions (member, post) VALUES (?, ?)').run('anya', 'after-rain');
     db.prepare('INSERT INTO comments VALUES (?, ?, ?, ?, ?)').run('sample-comment', 'after-rain', 'anya', 'Свет в окнах очень живой.', now - 3000000);
     db.prepare('INSERT INTO wiki VALUES (?, ?, ?, ?, ?, ?, ?)').run(
       'cezeos', 1, 'CeZeOs', 'Сообщество',

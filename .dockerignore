@@ -10,5 +10,10 @@
 !limits.mjs
 !operator.mjs
 !wiki.mjs
+!demo.mjs
+!db/
+!db/**
+!lib/
+!lib/**
 !public/
 !public/**
