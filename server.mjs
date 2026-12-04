@@ -13,6 +13,7 @@ import { createWiki } from './wiki.mjs';
 import { createAccess } from './lib/access.mjs';
 import { createPosts } from './lib/posts.mjs';
 import { createMedia } from './lib/media.mjs';
+import { createExport } from './lib/export.mjs';
 import { createDiscovery } from './lib/discovery.mjs';
 import { createCommunities } from './lib/communities.mjs';
 import { createComments } from './lib/comments.mjs';
@@ -42,7 +43,9 @@ const enterUpload = uploadSlots({ total: 4, each: 2 });
 
 mkdirSync(data, { recursive: true });
 const region = openRegion(data, process.env);
-const db = openStore(resolve(data, 'cezeos.sqlite'));
+const databasePath = resolve(data, 'cezeos.sqlite');
+const db = openStore(databasePath);
+const exportAccount = createExport(databasePath);
 const governanceHome = process.env.CEZEOS_GOVERNANCE_HOME === '1';
 const governanceRegion = process.env.CEZEOS_GOVERNANCE_REGION_ID || null;
 if (governanceRegion && (governanceHome || !region.hasPeer(governanceRegion))) {
@@ -454,6 +457,10 @@ async function api(req, res, url) {
         return json(res, { ok: true });
       }
     }
+  }
+
+  if (resource === 'export' && !id && method === 'GET') {
+    return exportAccount(needMember(member), res);
   }
 
   if (resource === 'notifications' && !id) {
