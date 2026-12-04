@@ -80,7 +80,7 @@ test('migrations upgrade a v0.2 database, are idempotent and refuse a newer sche
   try {
     db = legacyDatabase(resolve(directory, 'old.sqlite'));
     assert.equal(schemaVersion(db), 0);
-    assert.deepEqual(migrate(db), [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(migrate(db), Array.from({ length: latestVersion }, (_, index) => index + 1));
     assert.equal(schemaVersion(db), latestVersion);
     assert.deepEqual(migrate(db), [], 'second run changes nothing');
     const hits = db.prepare(`SELECT p.id FROM posts p WHERE p.rowid IN (SELECT rowid FROM posts_search WHERE posts_search MATCH '"эмбиент"')`).all();
@@ -121,8 +121,8 @@ test('SQL visibility predicate matches canRead for every post and viewer', async
     const db = openStore(resolve(directory, 'cezeos.sqlite'));
     const people = ['u0', 'u1', 'u2', 'u3', 'u4'];
     for (const id of people) db.prepare('INSERT INTO profiles (id, name, handle, bio, color) VALUES (?, ?, ?, ?, ?)').run(id, id, id, '', 'mint');
-    db.exec(`INSERT INTO groups (id, owner, name, bio, color, closed) VALUES ('open', 'u0', 'o', '', 'mint', 0), ('closed', 'u1', 'c', '', 'mint', 1);
-      INSERT INTO memberships (member, group_id, status) VALUES ('u1', 'closed', 'member'), ('u2', 'closed', 'pending'), ('u3', 'open', 'member');
+    db.exec(`INSERT INTO groups VALUES ('open', 'u0', 'o', '', 'mint', 0), ('closed', 'u1', 'c', '', 'mint', 1);
+      INSERT INTO memberships VALUES ('u1', 'closed', 'member'), ('u2', 'closed', 'pending'), ('u3', 'open', 'member');
       INSERT INTO friendships VALUES ('u0', 'u1', 'accepted'), ('u2', 'u0', 'accepted'), ('u3', 'u4', 'pending');`);
     let n = 0;
     for (const author of people) for (const group of [null, 'open', 'closed', 'missing'])
