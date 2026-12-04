@@ -1,13 +1,17 @@
 import {icon} from './icons.js';
-import { choice, filePicker, player } from './controls.js';
+import { choice } from './controls.js';
+import { postCard as renderPost, initGalleries } from './cards.js';
+import { openComposer } from './composer.js';
+import { openViewer } from './viewer.js';
+import { avatar, plural } from './ui.js';
 const $=(selector)=>document.querySelector(selector);
 const main=$('#main'), dialog=$('#dialog'), content=$('#dialog-body'), warning=$('#dialog-error');
-const state={me:null, providers:{}, view:'welcome', id:'', mode:'all', filter:'', groups:[], posts:new Map(), comments:new Set(), renderToken:0};
+const state={me:null, providers:{}, view:'welcome', id:'', mode:'all', filter:'', groups:[], posts:new Map(), comments:new Set(), commentNext:new Map(), renderToken:0};
 const nav=[['feed','Лента','feed'],['people','Друзья','people'],['groups','Сообщества','groups'],
-  ['bookmarks','Закладки','bookmark'],['audio','Музыка','music'],['video','Видео','video'],['photo','Фотографии','photo'],['wiki','Статьи и Wiki','book'],['regions','Регионы','globe'],['governance','Синклит','people'],['settings','Настройки','settings']];
+  ['boards','Коллекции','bookmark'],['audio','Музыка','music'],['video','Видео','video'],['photo','Фотографии','photo'],['wiki','Статьи и Wiki','book'],['regions','Регионы','globe'],['governance','Синклит','people'],['settings','Настройки','settings']];
 const kinds={photo:'Фото',audio:'Музыка',video:'Видео',article:'Статья'};
 const privacy={public:'Публичная',members:'Участники',friends:'Друзья',private:'Только я'};
-const fileTypes={photo:'image/jpeg,image/png,image/webp',audio:'audio/mpeg,audio/ogg,audio/wav,audio/x-wav',video:'video/mp4,video/webm'};
+const boardVisibility=[['private','Только я'],['public','Публичная']];
 const modes={all:'Все записи',social:'Подписки',groups:'Сообщества',work:'Произведения'};
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const uri=encodeURIComponent;
@@ -18,11 +22,6 @@ const btn=(key,text,{symbol='',css='btn',data='',label=''}={})=>'<button type="b
 const idAttr=id=>'data-id="'+escape(id)+'"';
 const empty=text=>'<p class="panel empty">'+escape(text)+'</p>';
 const heading=(title,note='',tools='')=>'<div class="heading"><div><h1>'+escape(title)+'</h1>'+(note?'<p>'+escape(note)+'</p>':'')+'</div>'+tools+'</div>';
-function avatar(subject,style=''){
-  const color=['blue','violet','amber','mint'].includes(subject?.color)?subject.color:'mint';
-  const initials=(subject?.name||'').split(/\s+/).slice(0,2).map(word=>[...word][0]).join('');
-  return '<span class="avatar '+color+' '+style+'" aria-hidden="true">'+(escape(initials)||icon('user'))+'</span>';
-}
 async function request(path,method='GET',body){
   const options={method};
   if(body!==undefined){options.headers={'Content-Type':'application/json'}; options.body=JSON.stringify(body);}
@@ -137,28 +136,14 @@ function composeCard(group=''){
     btn('compose','Новая запись',{css:'btn primary',symbol:'plus',data})+'</div><div class="composer-tools">'+
     [['photo','photo'],['audio','music'],['video','video'],['article','book']].map(([key,symbol])=>btn('compose',kinds[key],{css:'ghost',symbol,data:data+' data-kind="'+key+'"'})).join('')+'</div></section>';
 }
-function media(post){
-  const title=post.title;
-  const credit=[post.credit,post.work_type==='Оригинал'?'':post.work_type].filter(Boolean).join(' · ');
-  if(post.kind==='photo') return '<figure class="photo"><img src="'+escape(post.media)+'" alt="'+escape(title)+'"><figcaption>'+escape(title)+' · '+escape(credit)+'</figcaption></figure>';
-  if(['audio','video'].includes(post.kind)) return player(post.kind,post.media,title,credit);
-  return '';
+function registerPosts(list){
+  for(const post of list){
+    state.posts.set(post.id,post);
+    const original=post.original;
+    if(original&&!original.deleted&&!original.unavailable&&!state.posts.has(original.id)) state.posts.set(original.id,original);
+  }
 }
-function postCard(post){
-  const data=idAttr(post.id), person=post.profile;
-  const detail=(post.group?'<a href="'+link('group',post.group.id)+'">'+escape(post.group.name)+'</a> · ':'')+
-    '<a class="post-permalink" href="'+link('post',post.id)+'" aria-label="Открыть обсуждение публикации"><time datetime="'+new Date(post.created).toISOString()+'">'+time(post.created)+'</time></a>'+
-    (post.pinned?' · Закреплено':'')+(post.visibility==='public'?'':' · '+privacy[post.visibility]);
-  const reaction=btn('like',post.likes,{symbol:'heart',css:'ghost'+(post.liked?' liked':''),data:data+' aria-pressed="'+post.liked+'"',label:post.liked?'Убрать реакцию':'Поставить реакцию'});
-  const controls=(person.id===state.me?.id?btn('post-menu','',{symbol:'more',css:'icon-button',data,label:'Действия с записью'}):'');
-  return '<article class="post" id="post-'+escape(post.id)+'"><div class="post-inner"><div class="post-top">'+avatar(person,'round')+
-    '<div class="identity"><a href="'+link('profile',person.id)+'">'+escape(person.name)+'</a><div class="post-info">'+detail+'</div></div>'+controls+'</div>'+
-    (post.kind==='article'?'<h3 class="post-copy">'+escape(post.title)+'</h3>':'')+
-    (post.body?'<p class="post-copy preline">'+escape(post.body)+'</p>':'')+media(post)+'<div class="post-actions">'+reaction+
-    btn('comments',post.comments,{symbol:'comment',css:'ghost',data:data+' aria-expanded="'+state.comments.has(post.id)+'"',label:'Комментарии'})+
-    btn('bookmark','',{symbol:'bookmark',css:'ghost'+(post.bookmarked?' bookmarked':''),data:data+' aria-pressed="'+post.bookmarked+'"',label:post.bookmarked?'Убрать из закладок':'Сохранить в закладки'})+
-    btn('share','',{symbol:'link',css:'ghost',data,label:'Ссылка на публикацию'})+'</div></div><div class="comments" id="comments-'+escape(post.id)+'" hidden></div></article>';
-}
+const postCard=post=>renderPost(post,{me:state.me,comments:state.comments});
 const moreButton=()=>state.more?.next?'<div class="more" id="more">'+btn('more','Показать ещё',{css:'btn'})+'</div>':'';
 function postList(posts){
   if(!posts.length) return empty('Здесь пока нет публикаций.');
@@ -203,6 +188,11 @@ function welcome(page){
 function mobileSections(){
   const links=nav.slice(3).map(([page,title,symbol])=>'<a class="list-item" href="'+link(page)+'">'+icon(symbol)+'<span>'+title+'</span></a>').join('');
   return '<nav class="mobile-sections" aria-label="Другие разделы">'+panel(links)+'</nav>';
+}
+function boardCard(board){
+  const cover=board.cover?'<img src="'+board.cover+'" alt="" loading="lazy" decoding="async">':icon(board.system==='liked'?'heart':'bookmark',34);
+  return '<a class="board-card" href="'+link('board',board.id)+'"><div class="board-cover">'+cover+'</div><div class="board-info"><strong>'+escape(board.title)+'</strong>'+
+    '<small>'+(board.visibility==='private'?icon('lock',13):icon('globe',13))+board.count+' '+plural(board.count,['запись','записи','записей'])+'</small></div></a>';
 }
 async function view(page,id){
   if(authPages.has(page)) return {html:welcome(page)};
@@ -284,20 +274,35 @@ async function view(page,id){
     return {list:result.list,html:heading('Поиск',id)+stack('<h2>Люди</h2>'+peopleList(people)+'<h2>Сообщества</h2>'+
       (matches.length?panel(matches.map(groupLink).join('')):empty('Сообщества не найдены.'))+'<h2>Публикации</h2>'+result.html)};
   }
-  if(page==='bookmarks'){
-    if(!state.me) return {html:heading('Закладки')+panel('<p>Войдите, чтобы сохранять публикации.</p>'+row(btn('account','Войти',{css:'btn primary'})))};
-    const list=await api('bookmarks');
-    return {list,html:heading('Закладки','Сохранённые публикации видны только вам')+
-      (list.length?postList(list):empty('У вас пока нет сохранённых публикаций.'))};
+  if(page==='boards'||page==='bookmarks'){
+    if(!state.me) return {html:heading('Коллекции')+panel('<p>Войдите, чтобы сохранять публикации.</p>'+row(btn('account','Войти',{css:'btn primary'})))};
+    if(page==='bookmarks') return view('board','saved:'+state.me.id);
+    const list=await api('boards?owner=me');
+    return {html:heading('Коллекции','',btn('board-create','Новая доска',{symbol:'plus',css:'btn primary'}))+
+      '<div class="boards">'+list.map(boardCard).join('')+'</div>'};
+  }
+  if(page==='board'){
+    const path='boards/'+uri(id);
+    const {board, posts:list, next}=await api(path);
+    state.more={path,values:{},next};
+    const tools=board.own?btn('board-edit','Настроить',{symbol:'pen',data:idAttr(id)}):'';
+    const note=(board.visibility==='private'?'Приватная':'Публичная')+' · '+board.count+' '+plural(board.count,['запись','записи','записей']);
+    return {list, board, html:heading(board.title,note,tools)+(board.description?'<p class="preline">'+escape(board.description)+'</p>':'')+postList(list)};
   }
   if(page==='post'){
     const entry=await api('posts/'+uri(id));
     state.comments.add(entry.id);
     return {list:[entry],html:heading('Обсуждение','', '<a class="btn" href="#feed">К ленте</a>')+postList([entry])};
   }
-  if(page==='settings') return {html:heading('Настройки')+stack(panel('<h2>Профиль и вход</h2>'+
+  if(page==='settings'){
+    const themeMode=window.cezeosTheme.get();
+    const themes=[['system','Системная'],['light','Светлая'],['dark','Тёмная']];
+    const themePanel=panel('<h2>Оформление</h2>'+row(themes.map(([key,title])=>
+      btn('theme',title,{css:'chip',data:'data-key="'+key+'" aria-pressed="'+(themeMode===key)+'"'})).join('')));
+    return {html:heading('Настройки')+stack(panel('<h2>Профиль и вход</h2>'+
     row(btn('account',state.me?'Меню профиля':'Войти',{css:'btn primary'})+(state.me?btn('profile-edit','Редактировать профиль'):'')))+
-    panel('<h2>Aquamarine</h2>'+aquaStatus(await api('ecosystem/aquamarine'))))};
+    panel('<h2>Aquamarine</h2>'+aquaStatus(await api('ecosystem/aquamarine')))+themePanel)};
+  }
   if(page==='governance') return {html:governanceView(await api('governance'))};
   if(page==='regions'&&!id) return {html:regionsView(await api('regions'))};
   if(page==='regions') {
@@ -325,7 +330,9 @@ async function render(){
   try{
     const result=await view(state.view,state.id);
     if(token!==state.renderToken) return;
-    state.posts=new Map((result.list||[]).map(post=>[post.id,post]));
+    state.posts=new Map();
+    registerPosts(result.list||[]);
+    state.boardInfo=result.board||null;
     main.innerHTML=result.html;
     await Promise.all([...state.posts.keys()].filter(post=>state.comments.has(post)).map(post=>loadComments(post)));
   }catch(error){
@@ -342,7 +349,7 @@ function go(page,id){
 }
 const field=(name,title,attrs='',value='')=>'<label class="field">'+title+'<input name="'+name+'" '+attrs+' value="'+escape(value)+'"></label>';
 const area=(name,title,attrs='',value='')=>'<label class="field">'+title+'<textarea name="'+name+'" '+attrs+'>'+escape(value)+'</textarea></label>';
-const select=(name,title,values)=>'<div class="field">'+title+choice(name,title,values)+'</div>';
+const select=(name,title,values,selected)=>'<div class="field">'+title+choice(name,title,values,selected)+'</div>';
 const form=(name,html,caption,data='')=>'<form id="'+name+'" class="field-grid" '+data+'>'+html+'<div class="dialog-actions"><button type="submit" class="btn primary">'+caption+'</button></div></form>';
 function account(){
   if(!state.me) return go('login');
@@ -359,26 +366,23 @@ function signedIn(){
   account();
   return false;
 }
-function compose(kind='',group=''){
-  if(!signedIn()) return;
-  const isArticle=kind==='article', work=Object.hasOwn(kinds,kind);
-  const credit=field('credit','Автор или исполнитель','maxlength="150" placeholder="Автор неизвестен"')+
-      select('workType','Тип произведения',['Оригинал','Чужая запись','Кавер','Ремикс','Сэмпл','Совместная работа'].map(item=>[item,item]));
-  const file=filePicker(fileTypes[kind]||Object.values(fileTypes).join(','));
-  const title=field('title','Название','maxlength="120"'+(work?' required':''));
-  const fields=(work?title:'')+area('body',isArticle?'Текст статьи':'Текст записи','maxlength="4000" placeholder="Что нового?"'+(isArticle?' required':''))+
-      (isArticle?'':file+(work?credit:'<div class="field-grid" id="file-fields" hidden>'+title+credit+'</div>'))+
-      select('visibility','Видимость',Object.entries(privacy));
-  open('Новая запись',form('compose-form',fields,'Опубликовать','data-kind="'+escape(kind)+'" data-group="'+escape(group)+'"'));
-}
-async function loadComments(id){
+async function loadComments(id,cursor=''){
   const target=document.getElementById('comments-'+id);
   if(!target) return;
-  const comments=await api('posts/'+uri(id)+'/comments');
+  const result=await request('posts/'+uri(id)+'/comments'+(cursor?'?cursor='+uri(cursor):''));
   if(!target.isConnected||!state.comments.has(id)) return;
-  target.innerHTML=comments.map(comment=>'<div class="comment">'+avatar(comment.profile,'round')+
-    '<div><h3>'+escape(comment.profile.name)+'</h3><p class="preline">'+escape(comment.body)+'</p><time class="small">'+time(comment.created)+'</time></div></div>').join('')+
-    (state.me?'<form class="comment-form" data-post="'+escape(id)+'"><input name="body" aria-label="Комментарий" maxlength="1000" placeholder="Написать комментарий" required><button type="submit" class="btn">Отправить</button></form>':btn('account','Войдите, чтобы ответить'));
+  const post=state.posts.get(id);
+  const items=result.data.map(comment=>'<div class="comment" id="comment-'+escape(comment.id)+'">'+avatar(comment.profile,'round')+
+    '<div><h3>'+escape(comment.profile?.name||'')+'</h3><p class="preline">'+escape(comment.body)+'</p><div class="comment-tools"><time class="small">'+time(comment.created)+'</time>'+
+    (state.me&&(comment.author===state.me.id||post?.author===state.me.id)?'<button type="button" class="linklike" data-action="comment-delete" data-id="'+escape(comment.id)+'" data-post="'+escape(id)+'">Удалить</button>':'')+'</div></div></div>').join('');
+  if(cursor){
+    target.querySelector('.comment-list').insertAdjacentHTML('beforeend',items);
+  }else{
+    target.innerHTML='<div class="comment-list">'+items+'</div><div class="comment-more"></div>'+
+      (state.me?'<form class="comment-form" data-post="'+escape(id)+'"><input name="body" aria-label="Комментарий" maxlength="1000" placeholder="Написать комментарий" required><button type="submit" class="btn">Отправить</button></form>':btn('account','Войдите, чтобы ответить'));
+  }
+  state.commentNext.set(id,result.next);
+  target.querySelector('.comment-more').innerHTML=result.next?btn('comments-more','Показать ещё комментарии',{css:'btn small',data:idAttr(id)}):'';
   target.hidden=false;
 }
 const WIKI_ACTIONS={create:'создал(а)',left:'вышел(а) из сообщества',edit:'правка',suggest:'предложение',accept:'принято',reject:'отклонено',rollback:'откат',mode:'режим',
@@ -396,25 +400,40 @@ function editWiki(entry,latest=0,{suggest=false,group=''}={}){
 function diffView(lines){
   return '<pre class="wiki-diff">'+lines.map(item=>'<span class="'+(item.op==='+'?'add':item.op==='-'?'del':'same')+'">'+escape(item.op+' '+item.line)+'</span>').join('\n')+'</pre>';
 }
-async function perform(key,data){
+async function perform(key,data,control){
   const id=data.id?uri(data.id):'';
   switch(key){
+    case 'theme':
+      if(['system','light','dark'].includes(data.key)) window.cezeosTheme.set(data.key);
+      return render();
     case 'account': return account();
     case 'demo': return demo();
     case 'more': {
       const more=state.more, route=state.renderToken;
       if(!more?.next) return;
-      const page=await request('posts?'+params({...more.values,cursor:more.next}));
+      const page=await request((more.path||'posts')+'?'+params({...more.values,cursor:more.next}));
       if(route!==state.renderToken||state.more!==more) return;
-      const fresh=page.data.filter(post=>!state.posts.has(post.id));
-      for(const post of fresh) state.posts.set(post.id,post);
+      const fresh=(Array.isArray(page.data)?page.data:page.data.posts).filter(post=>!document.getElementById('post-'+post.id));
+      registerPosts(fresh);
       $('#post-list').insertAdjacentHTML('beforeend',fresh.map(postCard).join(''));
-      state.more={values:more.values,next:page.next};
+      state.more={...more,next:Array.isArray(page.data)?page.next:page.data.next};
       $('#more')?.remove();
       $('#post-list').insertAdjacentHTML('afterend',moreButton());
       return;
     }
-    case 'compose': return compose(data.kind,data.group);
+    case 'compose':
+      if(signedIn()) return openComposer(composerContext,{kind:data.kind==='photo'?'image':data.kind,group:data.group});
+      return;
+    case 'viewer': {
+      const post=state.posts.get(data.id);
+      const images=(post?.attachments||[]).filter(item=>item.kind==='image');
+      if(images.length) openViewer(images,Number(data.index)||0,post.title);
+      return;
+    }
+    case 'expand':
+      control.previousElementSibling.classList.remove('clamped');
+      control.remove();
+      return;
     case 'timeline':
       state.mode=data.key;
       await render();
@@ -425,6 +444,7 @@ async function perform(key,data){
       await render();
       $('.chip[aria-pressed="true"]')?.focus();
       return;
+    case 'comments-more': return loadComments(data.id,state.commentNext.get(data.id)||'');
     case 'comments': {
       if(state.view==='post') {
         const area=document.getElementById('comments-'+data.id);
@@ -513,24 +533,38 @@ async function perform(key,data){
   }
   if(!signedIn()) return;
   switch(key){
+    case 'comment-delete':
+      await api('comments/'+id,'DELETE',{});
+      return render();
     case 'logout':
       await api('session','DELETE',{});
       state.me=null;
       dialog.close();
       return go('welcome');
-    case 'bookmark': {
-      const post=state.posts.get(data.id);
-      const route=state.renderToken;
-      const updated=await api('posts/'+id+'/bookmark','POST',{active:!post.bookmarked});
-      if(route!==state.renderToken) return;
-      if(state.view==='bookmarks') return render();
-      state.posts.set(data.id,{...state.posts.get(data.id),bookmarked:updated.bookmarked});
-      const button=$('#post-'+CSS.escape(data.id)+' [data-action="bookmark"]');
-      button.classList.toggle('bookmarked',updated.bookmarked);
-      button.setAttribute('aria-pressed',String(updated.bookmarked));
-      button.setAttribute('aria-label',updated.bookmarked?'Убрать из закладок':'Сохранить в закладки');
-      return;
+    case 'save': {
+      const choices=await api('posts/'+id+'/boards');
+      const list=choices.map(board=>btn('board-place',(board.has?'Убрать из «':'Добавить в «')+board.title+'»',
+        {symbol:board.has?'check':'bookmark',data:idAttr(data.id)+' data-board="'+escape(board.id)+'" data-active="'+!board.has+'"'})).join('');
+      return open('Сохранить публикацию',stack(list||'<p class="muted">У вас пока нет досок.</p>'+btn('board-create','Создать доску',{symbol:'plus'})));
     }
+    case 'board-place':
+      await api('boards/'+uri(data.board)+'/items','PUT',{post:data.id,active:data.active==='true'});
+      await render();
+      return perform('save',{id:data.id});
+    case 'repost': {
+      const post=state.posts.get(data.id);
+      if(!post) return;
+      const original=post.repost_of?(post.original?.unavailable||post.original?.deleted?null:post.original):post;
+      if(!original||original.visibility!=='public'||original.group?.closed) return tell('Этой записью нельзя поделиться.');
+      const attrs=idAttr(original.id);
+      const direct=post.reposted?btn('repost-submit','Убрать репост',{symbol:'repost',data:attrs+' data-remove="true"'}):
+        btn('repost-submit','Поделиться на своей стене',{symbol:'repost',data:attrs});
+      return open('Поделиться записью',stack(direct+form('quote-form',area('quote','Добавить комментарий','required maxlength="4000"'),'Опубликовать цитату',attrs)));
+    }
+    case 'repost-submit':
+      await api('posts/'+id+'/repost',data.remove==='true'?'DELETE':'POST',{});
+      dialog.close();
+      return render();
     case 'like': {
       const post=state.posts.get(data.id);
       const route=state.renderToken;
@@ -602,6 +636,27 @@ async function perform(key,data){
       return render();
     case 'profile-edit':
       return open('Редактировать профиль',form('profile-form',field('name','Имя','required maxlength="45"',state.me.name)+area('bio','О себе','maxlength="350"',state.me.bio),'Сохранить'));
+    case 'board-create':
+      return open('Новая доска',form('board-form',field('title','Название','required maxlength="80" autofocus')+area('description','Описание','maxlength="300"')+
+        select('visibility','Видимость',boardVisibility,'private'),'Создать доску'));
+    case 'board-edit': {
+      const board=state.boardInfo;
+      if(!board) return;
+      const body=board.system?select('visibility','Видимость',boardVisibility,board.visibility)
+        :field('title','Название','required maxlength="80"',board.title)+area('description','Описание','maxlength="300"',board.description)+
+          select('visibility','Видимость',boardVisibility,board.visibility);
+      return open(board.system?board.title:'Настройки доски',form('board-form',body,'Сохранить','data-id="'+escape(board.id)+'"')+
+        (board.system?'<p class="muted small">Системную коллекцию нельзя переименовать или удалить.</p>':
+          row(btn('board-delete','Удалить доску',{css:'btn danger',data:idAttr(board.id)}))));
+    }
+    case 'board-delete':
+      return open('Удалить доску?','<p class="muted">Сама доска исчезнет, записи на ней останутся там, где они были опубликованы.</p>'+
+        row(btn('board-delete-confirm','Удалить доску',{css:'btn danger',data:idAttr(data.id)})));
+    case 'board-delete-confirm':
+      await api('boards/'+id,'DELETE',{});
+      dialog.close();
+      tell('Доска удалена.');
+      return go('boards');
     case 'group-create':
       return open('Новое сообщество',form('group-form',field('name','Название','required maxlength="65"')+
         area('bio','Описание','maxlength="400"')+'<label><input type="checkbox" name="closed"> Закрытое сообщество</label>','Создать сообщество'));
@@ -625,14 +680,14 @@ async function perform(key,data){
     return render();
   }
 }
-function fileData(file){
-  return new Promise((resolve,reject)=>{
-    const reader=new FileReader();
-    reader.onload=()=>resolve(String(reader.result).split(',')[1]);
-    reader.onerror=()=>reject(new Error('Не удалось прочитать файл.'));
-    reader.readAsDataURL(file);
-  });
-}
+const composerContext={
+  open, tell, api,
+  onPublished(result, group){
+    if(state.view==='feed'){state.filter='';state.mode='all';}
+    else if(!group&&state.view!=='profile') return go('post',result.id);
+    return render();
+  }
+};
 async function save(t){
   const fields=new FormData(t), values=Object.fromEntries(fields);
   if(t.classList.contains('comment-form')){
@@ -648,16 +703,13 @@ async function save(t){
       tell('Демопрофиль создан.');
       destination=['feed'];
       break;
-    case 'compose-form': {
-      const file=values.file;
-      if(fileTypes[t.dataset.kind]&&!file?.size) throw new Error('Выберите файл.');
-      if(file?.size>24*1024*1024) throw new Error('Файл должен быть до 24 МиБ.');
-      const media=file?.size?{mime:file.type,data:await fileData(file)}:undefined;
-      const result=await api('posts','POST',{body:values.body,title:values.title,credit:values.credit,workType:values.workType,visibility:values.visibility,
-        group:t.dataset.group,article:t.dataset.kind==='article',media});
-      if(state.view==='feed'){state.filter='';state.mode='all';}
-      else if(!t.dataset.group) destination=['post',result.id];
-      tell('Запись опубликована.');
+    case 'quote-form':
+      await api('posts/'+uri(t.dataset.id)+'/repost','POST',{quote:values.quote});
+      break;
+    case 'board-form': {
+      const id=t.dataset.id;
+      const board=await api(id?'boards/'+uri(id):'boards',id?'PATCH':'POST',values);
+      destination=['board',id||board.id];
       break;
     }
     case 'aqua-grant-form': {
@@ -717,14 +769,7 @@ document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-action]');
   if(!button||button.disabled) return;
   button.disabled=true;
-  try{await perform(button.dataset.action,button.dataset);}catch(error){tell(error.message);}finally{button.disabled=false;}
-});
-document.addEventListener('change',event=>{
-  if(event.target.name==='file'&&$('#file-fields')){
-    const fields=$('#file-fields');
-    fields.hidden=!event.target.files.length;
-    fields.querySelector('[name="title"]').required=!fields.hidden;
-  }
+  try{await perform(button.dataset.action,button.dataset,button);}catch(error){tell(error.message);}finally{button.disabled=false;}
 });
 document.addEventListener('submit',async event=>{
   const t=event.target;
@@ -746,6 +791,7 @@ window.addEventListener('hashchange',()=>{
   if(dialog.open) dialog.close();
   render();
 });
+initGalleries();
 if('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(error=>console.warn(error));
 try{
   const [session,groups]=await Promise.all([api('session'),api('groups')]);
