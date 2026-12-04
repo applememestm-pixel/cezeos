@@ -9,5 +9,6 @@
 !ecosystem.mjs
 !limits.mjs
 !operator.mjs
+!wiki.mjs
 !public/
 !public/**
