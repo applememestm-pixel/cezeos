@@ -80,7 +80,7 @@ test('migrations upgrade a v0.2 database, are idempotent and refuse a newer sche
   try {
     db = legacyDatabase(resolve(directory, 'old.sqlite'));
     assert.equal(schemaVersion(db), 0);
-    assert.deepEqual(migrate(db), [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(migrate(db), Array.from({ length: latestVersion }, (_, index) => index + 1));
     assert.equal(schemaVersion(db), latestVersion);
     assert.deepEqual(migrate(db), [], 'second run changes nothing');
     const hits = db.prepare(`SELECT p.id FROM posts p WHERE p.rowid IN (SELECT rowid FROM posts_search WHERE posts_search MATCH '"эмбиент"')`).all();
