@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101214">
+  <meta name="description" content="CeZeOs — независимая соцсеть для публикаций, сообществ и закладок.">
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/tokens.css">
+  <link rel="stylesheet" href="/home.css">
+  <script type="module" src="/home.js"></script>
+  <title>CeZeOs — независимая соцсеть</title>
+</head>
+<body>
+  <header class="site-header">
+    <div class="frame header-inner">
+      <a class="brand" href="/" aria-current="page"><img src="/assets/icon.svg" width="32" height="32" alt="">CeZeOs</a>
+      <nav aria-label="Основное меню">
+        <a class="header-projects" href="#projects">Проекты</a>
+        <a class="button" href="/socials#login">Войти</a>
+      </nav>
+    </div>
+  </header>
+  <main class="frame">
+    <div class="home-grid">
+      <section class="intro" aria-labelledby="headline">
+        <h1 id="headline">Независимая<br class="headline-break"> соцсеть</h1>
+        <p>Публикуйте музыку, фото, видео и тексты. Подписывайтесь на авторов, общайтесь в сообществах и сохраняйте записи в закладки.</p>
+        <div class="actions">
+          <a class="button primary" href="/socials#feed">Открыть ленту</a>
+          <a class="button" href="/socials#register">Создать аккаунт</a>
+        </div>
+      </section>
+      <nav class="directory" aria-labelledby="directory-title">
+        <h2 id="directory-title">Разделы CeZeOs</h2>
+        <a class="directory-row" href="/socials#groups">
+          <span class="section-icon" data-icon="groups" aria-hidden="true"></span>
+          <span><strong>Сообщества</strong><small>Публикации и обсуждения по интересам</small></span>
+        </a>
+        <a class="directory-row" href="/socials#bookmarks">
+          <span class="section-icon" data-icon="bookmark" aria-hidden="true"></span>
+          <span><strong>Закладки</strong><small>Сохранённые публикации</small></span>
+        </a>
+        <a class="directory-row" href="/socials#wiki">
+          <span class="section-icon" data-icon="book" aria-hidden="true"></span>
+          <span><strong>Статьи и Wiki</strong><small>Статьи и справка по CeZeOs</small></span>
+        </a>
+        <a class="directory-row" href="/socials#regions">
+          <span class="section-icon" data-icon="globe" aria-hidden="true"></span>
+          <span><strong>Регионы</strong><small>Текущий регион и подключённые регионы сети</small></span>
+        </a>
+      </nav>
+    </div>
+    <section class="projects" id="projects" aria-labelledby="projects-title">
+      <h2 id="projects-title">Проекты</h2>
+      <article class="project">
+        <span class="section-icon" data-icon="globe" aria-hidden="true"></span>
+        <div>
+          <h3>Terra</h3>
+          <p>Географическая игра про страны, флаги, гербы и столицы.</p>
+        </div>
+        <a class="button" href="https://terra.cezeos.pw/">Играть в Terra</a>
+      </article>
+    </section>
+  </main>
+  <footer class="frame">
+    <a href="/socials#governance">Синклит</a>
+  </footer>
+</body>
+</html>

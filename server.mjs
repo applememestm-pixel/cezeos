@@ -530,7 +530,9 @@ async function api(req, res, url) {
 
 function staticFile(req, res, url) {
   if (!['GET', 'HEAD'].includes(req.method)) throw problem(405, 'Метод не поддерживается.');
-  const path = resolve(root, '.' + (url.pathname === '/' ? '/index.html' : decodeURIComponent(url.pathname)));
+  const pathname = url.pathname === '/' ? '/home.html'
+    : ['/socials', '/socials/'].includes(url.pathname) ? '/index.html' : decodeURIComponent(url.pathname);
+  const path = resolve(root, '.' + pathname);
   if (!path.startsWith(resolve(root) + sep)) throw problem(404, 'Страница не найдена.');
   const mime = assets[extname(path)];
   const stat = statSync(path, { throwIfNoEntry: false });

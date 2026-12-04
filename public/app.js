@@ -125,13 +125,14 @@ function groupLink(group){
   return '<a class="list-item" href="'+link('group',group.id)+'">'+avatar(group)+'<div><div class="list-title">'+escape(group.name)+'</div><small class="muted">'+escape(group.closed?'Закрытое сообщество':group.bio)+'</small></div></a>';
 }
 function sidebar(){
-  $('#sidebar').innerHTML='<section class="panel side-card"><h2>Сообщества</h2>'+state.groups.slice(0,3).map(groupLink).join('')+
-    '<a href="#groups">Все сообщества</a></section><a class="panel side-wiki" href="#wiki">'+icon('book')+'<div><div class="list-title">Энциклопедия</div><small>История и проекты CeZeOs</small></div></a>';
+  const groups=state.groups.slice(0,3).map(groupLink).join('');
+  $('#sidebar').innerHTML=(groups?'<section class="panel side-card"><h2>Сообщества</h2>'+groups+
+    '<a href="#groups">Все сообщества</a></section>':'')+
+    '<a class="panel side-wiki" href="#wiki">'+icon('book')+'<div><div class="list-title">Статьи и Wiki</div><small>История и проекты CeZeOs</small></div></a>';
 }
 function composeCard(group=''){
   const data='data-group="'+escape(group)+'"';
-  return '<section class="panel composer"><div class="composer-line">'+avatar(state.me,'round')+btn('compose','Что нового?',{css:'composer-start',data})+
-    btn('compose','Новая запись',{css:'btn primary',symbol:'plus',data})+'</div><div class="composer-tools">'+
+  return '<section class="panel composer"><div class="composer-line">'+avatar(state.me,'round')+btn('compose','Написать публикацию',{css:'composer-start',data})+'</div><div class="composer-tools">'+
     [['photo','photo'],['audio','music'],['video','video'],['article','book']].map(([key,symbol])=>btn('compose',kinds[key],{css:'ghost',symbol,data:data+' data-kind="'+key+'"'})).join('')+'</div></section>';
 }
 function media(post){
@@ -167,13 +168,14 @@ function peopleList(people){
 const stack=html=>'<div class="stack">'+html+'</div>';
 const panel=html=>'<section class="panel panel-pad stack">'+html+'</section>';
 const row=html=>'<div class="row">'+html+'</div>';
-const hero=(subject,detail,controls)=>'<section class="panel hero"><div class="hero-banner"></div><div class="hero-content">'+avatar(subject,'big')+
-  '<h1>'+escape(subject.name)+'</h1>'+(subject.aquamarine?'<span class="ecosystem-badge">'+icon('check',16)+'Aquamarine</span>':'')+'<p class="muted small">'+escape(detail)+'</p><p class="preline">'+escape(subject.bio)+'</p>'+row(controls)+'</div></section>';
+const hero=(subject,detail,controls)=>'<section class="panel hero"><div class="hero-content">'+avatar(subject,'big')+
+  '<h1>'+escape(subject.name)+'</h1>'+(subject.aquamarine?'<span class="ecosystem-badge">'+icon('check',16)+'Aquamarine</span>':'')+'<p class="muted small">'+escape(detail)+'</p>'+
+  (subject.bio?'<p class="preline hero-bio">'+escape(subject.bio)+'</p>':'')+row(controls)+'</div></section>';
 function providerOption(key, name, symbol) {
   const mark=key==='aquamarine'?'<img src="/assets/aquamarine.png" width="22" height="22" alt="">':icon(symbol,22);
   const label='<span>'+name+'</span>';
   if(state.providers[key]) return '<a class="btn provider" href="/api/auth/'+key+'/start">'+mark+label+'</a>';
-  return '<button type="button" class="btn provider" disabled aria-label="'+name+' — требуется подключение">'+mark+label+'<span class="provider-note">Требуется подключение</span></button>';
+  return '<div class="provider provider-unavailable">'+mark+label+'<small>Недоступен</small></div>';
 }
 
 function welcome(page){
@@ -184,12 +186,8 @@ function welcome(page){
   const panelTitle=signIn?'Войти в CeZeOs':'Создать аккаунт';
   const switchPage=signIn?'register':'login';
   const switchLabel=signIn?'Создать аккаунт':'Войти';
-  return '<div class="welcome-layout">'+
-    '<section class="welcome-intro"><div class="welcome-emblem" aria-hidden="true"><span class="orbit orbit-inner"></span><span class="orbit orbit-outer"></span><img src="/assets/icon.svg" alt="" width="88" height="88"></div>'+
-    '<h1>Свобода искусства.<br><span>Свобода души.</span></h1>'+
-    '<p>CeZeOs — независимая сеть для людей, которые создают и сохраняют музыку, фотографии, видео и тексты.</p></section>'+
-    '<section class="panel welcome-account" aria-labelledby="entry-heading"><h2 id="entry-heading">'+panelTitle+'</h2>'+
-    '<p class="muted welcome-account-note">'+(signIn?'Выберите сервис, с которым связан ваш аккаунт.':'Выберите сервис для регистрации.')+'</p>'+
+  return '<div class="welcome-layout"><section class="panel welcome-account" aria-labelledby="entry-heading"><h1 id="entry-heading">'+panelTitle+'</h1>'+
+    '<p class="muted welcome-account-note">'+(signIn?'Используйте сервис, к которому привязан аккаунт.':'Выберите сервис для регистрации.')+'</p>'+
     (message?'<p class="form-error" role="alert">'+message+'</p>':'')+
     '<div class="providers">'+providerOption('aquamarine','Aquamarine','user')+providerOption('telegram','Telegram','telegram')+'</div>'+
     '<div class="welcome-other"><span>'+ (signIn?'Впервые здесь?':'Уже есть аккаунт?') +'</span> <a href="'+link(switchPage)+'">'+switchLabel+'</a></div>'+
@@ -216,8 +214,10 @@ async function view(page,id){
     const signIn=state.mode==='social'&&!state.me;
     const entries=signIn?panel('<p>Войдите, чтобы читать записи друзей и авторов, на которых вы подписаны.</p>'+
       row(btn('account','Войти',{css:'btn primary'}))):result.html;
-    return {list:result.list,html:heading('Моя лента')+'<div class="panel timeline-tabs" role="group" aria-label="Режим ленты">'+tabs+'</div>'+
-      composeCard()+'<div class="stream-bar"><div class="chips" aria-label="Тип публикации">'+chips+'</div></div>'+entries};
+    return {list:result.list,html:heading('Лента')+(state.me?composeCard():'')+
+      '<div class="panel feed-controls"><div class="timeline-tabs" role="group" aria-label="Режим ленты">'+tabs+'</div>'+
+      (signIn?'':'<div class="feed-filters"><div class="chips" role="group" aria-label="Тип публикации">'+chips+'</div></div>')+
+      '</div>'+entries};
   }
   if(['audio','video','photo'].includes(page)){
     const result=await posts({kind:page});
@@ -225,7 +225,11 @@ async function view(page,id){
     return {list:result.list,html:heading(title,'',btn('compose','Добавить',{symbol:'plus',css:'btn primary',data:'data-kind="'+page+'"'}))+result.html};
   }
   if(page==='people') return {html:heading('Друзья','Люди, подписки и заявки в друзья')+peopleList(await api('profiles'))};
-  if(page==='groups') return {html:heading('Сообщества','',btn('group-create','Создать',{symbol:'plus',css:'btn primary'}))+panel((await api('groups')).map(groupLink).join(''))};
+  if(page==='groups'){
+    const groups=(await api('groups')).map(groupLink).join('');
+    return {html:heading('Сообщества','',btn('group-create','Создать',{symbol:'plus',css:'btn primary'}))+
+      (groups?'<div class="panel group-directory">'+groups+'</div>':empty('Сообществ пока нет.'))};
+  }
   if(page==='group'){
     const [group,result]=await Promise.all([api('groups/'+uri(id)),posts({group:id})]);
     const owner=group.owner===state.me?.id, member=group.membership==='member', pending=group.membership==='pending';
