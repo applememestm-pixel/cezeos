@@ -13,6 +13,7 @@ import { createWiki } from './wiki.mjs';
 import { createAccess } from './lib/access.mjs';
 import { createPosts } from './lib/posts.mjs';
 import { createMedia } from './lib/media.mjs';
+import { createDiscovery } from './lib/discovery.mjs';
 import { createCommunities } from './lib/communities.mjs';
 import { createComments } from './lib/comments.mjs';
 import { createBoards } from './lib/boards.mjs';
@@ -149,6 +150,11 @@ const communities = createCommunities(db, { access, posts });
 const boards = createBoards(db, { posts, access });
 const social = createSocial(db, { posts, access });
 const comments = createComments(db, { posts, access, communities });
+const discovery = createDiscovery(db, { posts, access });
+const runJob = action => () => { try { action(); } catch (error) { console.error(error); } };
+setTimeout(runJob(discovery.refresh), 100).unref();
+setInterval(runJob(discovery.refresh), 300_000).unref();
+setInterval(runJob(discovery.delivery), 10_000).unref();
 // Неопубликованные загрузки старше часа удаляются.
 media.sweep().catch(console.error);
 setInterval(() => media.sweep().catch(console.error), 3600_000).unref();
@@ -354,7 +360,7 @@ async function api(req, res, url) {
   if (resource === 'posts' && !id && method === 'GET') {
     const filters = Object.fromEntries(['mode', 'kind', 'scope', 'group', 'author', 'q', 'cursor', 'limit']
       .map(name => [name, url.searchParams.get(name) || '']));
-    const page = posts.list(filters, member);
+    const page = filters.mode === 'popular' ? discovery.popular(member, filters) : posts.list(filters, member);
     if (page.error) throw problem(400, page.error);
     // Тело остаётся массивом (совместимость с уже установленными клиентами),
     // позиция следующей страницы — в заголовке.
@@ -450,13 +456,23 @@ async function api(req, res, url) {
     }
   }
 
+  if (resource === 'notifications' && !id) {
+    needMember(member);
+    if (method === 'GET') return json(res, discovery.notifications(member,url.searchParams.get('cursor')));
+    if (method === 'POST') {
+      db.prepare('UPDATE notifications SET read_at=? WHERE recipient=? AND read_at IS NULL').run(Date.now(),member);
+      return json(res, {ok:true});
+    }
+  }
+
   if (resource === 'profiles' && !id && method === 'GET') {
-    // CZ-PERF-002: фильтр и LIMIT в SQL, отметки участника — пакетно.
-    const query = (url.searchParams.get('q') || '').toLocaleLowerCase('ru');
+    const query = (url.searchParams.get('q') || '').trim().toLocaleLowerCase('ru');
     if (query.length > 100) throw problem(400, 'Слишком длинный запрос.');
-    const people = db.prepare(`SELECT * FROM profiles
-      WHERE :q = '' OR instr(ru_lower(name), :q) > 0 OR instr(ru_lower(handle), :q) > 0
-      ORDER BY name LIMIT 60`).all({ q: query });
+    const people = query.length >= 3
+      ? db.prepare(`SELECT p.* FROM profiles p JOIN profiles_search s ON s.rowid=p.rowid
+          WHERE profiles_search MATCH ? ORDER BY p.name LIMIT 60`).all('"'+query.replaceAll('"','""')+'"')
+      : db.prepare(`SELECT * FROM profiles WHERE ?='' OR instr(ru_lower(name), ?) OR instr(ru_lower(handle), ?)
+          ORDER BY name LIMIT 60`).all(query,query,query);
     const ids = people.map(person => person.id);
     const list = ids.map(() => '?').join(',');
     const following = new Set(member && ids.length ? db.prepare(`SELECT target FROM follows WHERE member = ? AND target IN (${list})`)
@@ -500,7 +516,9 @@ async function api(req, res, url) {
   }
 
   if (resource === 'groups' && !id && method === 'GET') {
-    return json(res, db.prepare('SELECT * FROM groups ORDER BY rowid DESC LIMIT 60').all().map(group => groupSummary(group, member)));
+    const query = url.searchParams.get('q');
+    const groups = query===null ? db.prepare('SELECT * FROM groups ORDER BY rowid DESC LIMIT 60').all() : discovery.groups(query, member);
+    return json(res, groups.map(group => groupSummary(group, member)));
   }
   if (resource === 'groups' && !id && method === 'POST') {
     needMember(member);

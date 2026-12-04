@@ -77,7 +77,7 @@ export function content(post, { clamp = false } = {}) {
   const long = clamp && post.body && (post.body.length > 420 || post.body.split('\n').length > 7);
   return (post.kind === 'article' && post.title ? '<h3 class="post-title">' + escape(post.title) + '</h3>' : '') + visual +
     (post.body ? '<p class="post-copy preline' + (long ? ' clamped' : '') + '" ' + (long ? 'data-clamped' : '') + '>' + escape(post.body) + '</p>' +
-      (long ? '<button type="button" class="more-text" data-action="expand">Показать полностью</button>' : '') : '') + rest;
+      (long ? '<button type="button" class="more-text" data-action="expand">Показать полностью</button>' : '') : '') + rest + (post.tags?.length ? '<div class="meta-chips">'+post.tags.map(tag=>'<a class="meta-chip" href="'+link('search','#'+tag)+'">#'+escape(tag)+'</a>').join('')+'</div>' : '');
 }
 
 function embedded(original) {

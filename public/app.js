@@ -9,13 +9,15 @@ const $=(selector)=>document.querySelector(selector);
 const main=$('#main'), dialog=$('#dialog'), content=$('#dialog-body'), warning=$('#dialog-error');
 const state={me:null, providers:{}, view:'welcome', id:'', mode:'all', filter:'', scope:'', tab:'', groups:[], posts:new Map(), comments:new Set(), commentNext:new Map(), commentSort:new Map(), renderToken:0};
 const nav=[['feed','Лента','feed'],['people','Друзья','people'],['groups','Сообщества','groups'],
-  ['boards','Коллекции','bookmark'],['audio','Музыка','music'],['video','Видео','video'],['photo','Фотографии','photo'],['wiki','Статьи и Wiki','book'],['regions','Регионы','globe'],['governance','Синклит','people'],['settings','Настройки','settings']];
+  ['boards','Коллекции','bookmark'],['notifications','Уведомления','clock'],['audio','Музыка','music'],['video','Видео','video'],['photo','Фотографии','photo'],['wiki','Статьи и Wiki','book'],['regions','Регионы','globe'],['governance','Синклит','people'],['settings','Настройки','settings']];
 const kinds={photo:'Фото',audio:'Музыка',video:'Видео',article:'Статья'};
 const privacy={public:'Публичная',members:'Участники',friends:'Друзья',private:'Только я'};
 const communityTabNames={home:'Главная',posts:'Публикации',members:'Участники',about:'Информация'};
 const communityRoleNames={owner:'Владелец',admin:'Администратор',moderator:'Модератор',editor:'Редактор',member:'Участник'};
 const boardVisibility=[['private','Только я'],['public','Публичная']];
-const modes={all:'Все записи',social:'Подписки',groups:'Сообщества',work:'Произведения'};
+const modes={all:'Все записи',social:'Подписки',popular:'Популярное',new:'Новое',groups:'Сообщества',work:'Произведения'};
+const feedDefault=()=>{try{return localStorage.getItem('cezeos-default-feed')||'all';}catch{return 'all';}};
+if(Object.hasOwn(modes,feedDefault())) state.mode=feedDefault();
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const uri=encodeURIComponent;
 const link=(view,id,tab)=>'#'+view+(id?'/'+uri(id):'')+(tab?'/'+uri(tab):'');
@@ -211,6 +213,15 @@ function communityMembers(group,page){
       escape(profile.name)+'</strong></a><span class="muted">'+communityRoleNames[role]+'</span>'+manage+transfer));
   }).join('')+(page.next?btn('group-members-more','Показать ещё',{data:idAttr(group.id)+' data-cursor="'+escape(page.next)+'"'}):'');
 }
+function notificationsList(items){
+  const messages={follow:'подписался(-ась) на ваш профиль',comment:'прокомментировал(-а) вашу публикацию',
+    like:'оценил(-а) вашу публикацию',repost:'поделился(-ась) вашей публикацией'};
+  return items.map(item=>'<a class="panel panel-pad list-item" href="'+(item.type==='follow'
+    ?link('profile',item.actor):link('post',item.object))+'">'+avatar(item.profile,'round')+
+    '<div><strong>'+escape(item.profile?.name||'Участник')+'</strong> '+messages[item.type]+
+    (item.count>1?' · '+item.count+' событий':'')+(!item.read_at?' · Новое':'')+
+    '<small class="muted">'+time(item.updated)+'</small></div></a>').join('')||empty('Уведомлений пока нет.');
+}
 async function view(page,id){
   if(authPages.has(page)) return {html:welcome(page)};
   const posts=async values=>{
@@ -321,10 +332,16 @@ async function view(page,id){
       '<p class="muted small">Версия '+entry.revision+' · '+escape(entry.profile?.name||'')+' · '+time(entry.created)+' · '+escape(mode)+'</p>')+pending)};
   }
   if(page==='search'){
-    const [people,groups,result]=await Promise.all([api('profiles?'+params({q:id})),api('groups'),posts({q:id})]);
-    const matches=groups.filter(group=>[group.name,group.bio].some(text=>text.toLowerCase().includes(id.toLowerCase())));
+    const [people,matches,result]=await Promise.all([api('profiles?'+params({q:id})),api('groups?'+params({q:id})),posts({q:id})]);
     return {list:result.list,html:heading('Поиск',id)+stack('<h2>Люди</h2>'+peopleList(people)+'<h2>Сообщества</h2>'+
       (matches.length?panel(matches.map(groupLink).join('')):empty('Сообщества не найдены.'))+'<h2>Публикации</h2>'+result.html)};
+  }
+  if(page==='notifications'){
+    if(!state.me) return {html:heading('Уведомления')+panel(btn('account','Войти',{css:'btn primary'}))};
+    const page=await api('notifications');
+    return {html:heading('Уведомления','',page.items.some(item=>!item.read_at)?btn('notifications-read','Отметить прочитанными'):'')+
+      '<div id="notifications-list" class="stack">'+notificationsList(page.items)+'</div><div id="notifications-more">'+
+      (page.next?btn('notifications-more','Показать ещё',{data:'data-cursor="'+escape(page.next)+'"'}):'')+'</div>'};
   }
   if(page==='boards'||page==='bookmarks'){
     if(!state.me) return {html:heading('Коллекции')+panel('<p>Войдите, чтобы сохранять публикации.</p>'+row(btn('account','Войти',{css:'btn primary'})))};
@@ -351,9 +368,11 @@ async function view(page,id){
     const themes=[['system','Системная'],['light','Светлая'],['dark','Тёмная']];
     const themePanel=panel('<h2>Оформление</h2>'+row(themes.map(([key,title])=>
       btn('theme',title,{css:'chip',data:'data-key="'+key+'" aria-pressed="'+(themeMode===key)+'"'})).join('')));
+    const feedPanel=panel('<h2>Лента по умолчанию</h2>'+row(Object.entries(modes).map(([key,title])=>
+      btn('feed-default',title,{css:'chip',data:'data-key="'+key+'" aria-pressed="'+(feedDefault()===key)+'"'})).join('')));
     return {html:heading('Настройки')+stack(panel('<h2>Профиль и вход</h2>'+
     row(btn('account',state.me?'Меню профиля':'Войти',{css:'btn primary'})+(state.me?btn('profile-edit','Редактировать профиль'):'')))+
-    panel('<h2>Aquamarine</h2>'+aquaStatus(await api('ecosystem/aquamarine')))+themePanel)};
+    panel('<h2>Aquamarine</h2>'+aquaStatus(await api('ecosystem/aquamarine')))+themePanel+feedPanel)};
   }
   if(page==='governance') return {html:governanceView(await api('governance'))};
   if(page==='regions'&&!id) return {html:regionsView(await api('regions'))};
@@ -503,6 +522,19 @@ async function perform(key,data,control){
       await render();
       $('.timeline-tab[aria-pressed="true"]')?.focus();
       return;
+    case 'feed-default':
+      if(Object.hasOwn(modes,data.key)){
+        try{localStorage.setItem('cezeos-default-feed',data.key);}catch{}
+        state.mode=data.key;
+      }
+      return render();
+    case 'notifications-more': {
+      const result=await api('notifications?'+params({cursor:data.cursor}));
+      if(!control.isConnected) return;
+      if(result.items.length) $('#notifications-list').insertAdjacentHTML('beforeend',notificationsList(result.items));
+      $('#notifications-more').innerHTML=result.next?btn('notifications-more','Показать ещё',{data:'data-cursor="'+escape(result.next)+'"'}):'';
+      return;
+    }
     case 'scope':
       state.scope=data.key;
       await render();
@@ -661,6 +693,9 @@ async function perform(key,data,control){
         area('reason','Причина','required maxlength="400"'),'Отправить',idAttr(data.id)));
     case 'comment-delete':
       await api('comments/'+id,'DELETE',{});
+      return render();
+    case 'notifications-read':
+      await api('notifications','POST',{});
       return render();
     case 'logout':
       await api('session','DELETE',{});

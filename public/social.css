@@ -272,3 +272,6 @@ dialog[open]::backdrop { animation: fade-in .18s ease-out; }
 .reply-editor:not(:empty) { margin-top: .45rem; }
 .comment-form { flex-wrap: wrap; }
 .comment-form textarea { flex: 1 1 10rem; min-height: 3.25rem; }
+
+.feed-controls .timeline-tabs { grid-template-columns: repeat(auto-fit,minmax(6.5rem,1fr)); }
+#notifications-more { margin-top: .75rem; }
