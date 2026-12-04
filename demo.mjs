@@ -158,6 +158,11 @@ export function purgeSampleData(db, { detachPosts = false } = {}) {
     }
     if (tableExists(db, 'blocks')) removed.blocks = run(`DELETE FROM blocks WHERE member IN ${P} OR target IN ${P}`, ...profiles, ...profiles);
     if (tableExists(db, 'post_media')) removed.post_media = run(`DELETE FROM post_media WHERE owner IN ${P}`, ...profiles);
+    if (tableHasColumn(db, 'comments', 'parent')) {
+      // Preserve replies by real members when a demo comment starts a branch.
+      removed.commentTombstones = run(`UPDATE comments SET author = NULL, body = '', deleted = ?, pinned = 0
+        WHERE author IN ${P} AND EXISTS (SELECT 1 FROM comments child WHERE child.parent = comments.id)`, Date.now(), ...profiles);
+    }
     removed.comments = run(`DELETE FROM comments WHERE author IN ${P}`, ...profiles);
     removed.reactions = run(`DELETE FROM reactions WHERE member IN ${P}`, ...profiles);
     removed.bookmarks = run(`DELETE FROM bookmarks WHERE member IN ${P}`, ...profiles);

@@ -3,10 +3,11 @@ import { choice } from './controls.js';
 import { postCard as renderPost, initGalleries } from './cards.js';
 import { openComposer, uploadFile, discardUpload } from './composer.js';
 import { openViewer } from './viewer.js';
+import { commentControls, commentItem, moreReplies, replyForm } from './threads.js';
 import { avatar, day, mediaUrl, plural } from './ui.js';
 const $=(selector)=>document.querySelector(selector);
 const main=$('#main'), dialog=$('#dialog'), content=$('#dialog-body'), warning=$('#dialog-error');
-const state={me:null, providers:{}, view:'welcome', id:'', mode:'all', filter:'', scope:'', tab:'', groups:[], posts:new Map(), comments:new Set(), commentNext:new Map(), renderToken:0};
+const state={me:null, providers:{}, view:'welcome', id:'', mode:'all', filter:'', scope:'', tab:'', groups:[], posts:new Map(), comments:new Set(), commentNext:new Map(), commentSort:new Map(), renderToken:0};
 const nav=[['feed','Лента','feed'],['people','Друзья','people'],['groups','Сообщества','groups'],
   ['boards','Коллекции','bookmark'],['audio','Музыка','music'],['video','Видео','video'],['photo','Фотографии','photo'],['wiki','Статьи и Wiki','book'],['regions','Регионы','globe'],['governance','Синклит','people'],['settings','Настройки','settings']];
 const kinds={photo:'Фото',audio:'Музыка',video:'Видео',article:'Статья'};
@@ -391,21 +392,32 @@ function signedIn(){
 async function loadComments(id,cursor=''){
   const target=document.getElementById('comments-'+id);
   if(!target) return;
-  const result=await request('posts/'+uri(id)+'/comments'+(cursor?'?cursor='+uri(cursor):''));
-  if(!target.isConnected||!state.comments.has(id)) return;
-  const post=state.posts.get(id);
-  const items=result.data.map(comment=>'<div class="comment" id="comment-'+escape(comment.id)+'">'+avatar(comment.profile,'round')+
-    '<div><h3>'+escape(comment.profile?.name||'')+'</h3><p class="preline">'+escape(comment.body)+'</p><div class="comment-tools"><time class="small">'+time(comment.created)+'</time>'+
-    (state.me&&(comment.author===state.me.id||post?.author===state.me.id)?'<button type="button" class="linklike" data-action="comment-delete" data-id="'+escape(comment.id)+'" data-post="'+escape(id)+'">Удалить</button>':'')+'</div></div></div>').join('');
-  if(cursor){
-    target.querySelector('.comment-list').insertAdjacentHTML('beforeend',items);
-  }else{
-    target.innerHTML='<div class="comment-list">'+items+'</div><div class="comment-more"></div>'+
-      (state.me?'<form class="comment-form" data-post="'+escape(id)+'"><input name="body" aria-label="Комментарий" maxlength="1000" placeholder="Написать комментарий" required><button type="submit" class="btn">Отправить</button></form>':btn('account','Войдите, чтобы ответить'));
+  const sort=state.commentSort.get(id)||'new';
+  const page=await api('posts/'+uri(id)+'/comments?'+params({sort,cursor}));
+  if(!target.isConnected||!state.comments.has(id)||(state.commentSort.get(id)||'new')!==sort) return;
+  if(!cursor){
+    target.innerHTML=commentControls(id,sort)+'<div class="comment-list"></div><div class="comment-more"></div>'+
+      (state.me?replyForm(id):btn('account','Войдите, чтобы ответить'));
   }
-  state.commentNext.set(id,result.next);
-  target.querySelector('.comment-more').innerHTML=result.next?btn('comments-more','Показать ещё комментарии',{css:'btn small',data:idAttr(id)}):'';
+  const list=target.querySelector('.comment-list');
+  const items=page.items.filter(item=>!document.getElementById('comment-'+item.id));
+  list.insertAdjacentHTML('beforeend',items.map(item=>commentItem(item,id,state.me)).join(''));
+  state.commentNext.set(id,page.next);
+  target.querySelector('.comment-more').innerHTML=page.next?btn('comments-more','Показать ещё комментарии',{css:'btn small',data:idAttr(id)}):'';
   target.hidden=false;
+}
+async function loadReplies(id,post,cursor=''){
+  const thread=document.getElementById('comment-'+id);
+  if(!thread) return;
+  const children=thread.querySelector(':scope > .thread-children');
+  const page=await api('comments/'+uri(id)+'/replies?'+params({cursor}));
+  if(!thread.isConnected) return;
+  const items=page.items.filter(item=>!document.getElementById('comment-'+item.id));
+  children.querySelector(':scope > .reply-list').insertAdjacentHTML('beforeend',items.map(item=>commentItem(item,post,state.me)).join(''));
+  children.querySelector(':scope > .reply-more').innerHTML=page.next?moreReplies({id,depth:Number(thread.dataset.depth)},post,page.next):'';
+  if(!children.querySelector(':scope > [data-action="comment-replies-hide"]')){
+    children.insertAdjacentHTML('beforeend',btn('comment-replies-hide','Скрыть ответы',{css:'ghost small',data:idAttr(id)+' data-post="'+escape(post)+'"'}));
+  }
 }
 const WIKI_ACTIONS={create:'создал(а)',left:'вышел(а) из сообщества',edit:'правка',suggest:'предложение',accept:'принято',reject:'отклонено',rollback:'откат',mode:'режим',
   protect:'защита',unprotect:'защита снята','group-mode':'режим сообщества','grant-editor':'дан редактор','revoke-editor':'снят редактор','grant-moderator':'дан модератор','revoke-moderator':'снят модератор'};
@@ -483,6 +495,26 @@ async function perform(key,data,control){
       state.filter=data.key;
       await render();
       $('.chip[aria-pressed="true"]')?.focus();
+      return;
+    case 'comment-sort':
+      state.commentSort.set(data.id,data.key);
+      await loadComments(data.id);
+      document.getElementById('comments-'+data.id)?.querySelector('[data-action="comment-sort"][aria-pressed="true"]')?.focus();
+      return;
+    case 'comment-replies':
+      return loadReplies(data.id,data.post,data.cursor);
+    case 'comment-replies-hide': {
+      const thread=document.getElementById('comment-'+data.id);
+      const children=thread?.querySelector(':scope > .thread-children');
+      if(!children) return;
+      children.querySelector(':scope > .reply-list').replaceChildren();
+      children.querySelector(':scope > .reply-more').innerHTML=moreReplies({id:data.id,depth:Number(thread.dataset.depth)},data.post);
+      control.remove();
+      children.querySelector('button')?.focus();
+      return;
+    }
+    case 'comment-reply-cancel':
+      control.closest('form').remove();
       return;
     case 'comments-more': return loadComments(data.id,state.commentNext.get(data.id)||'');
     case 'comments': {
@@ -573,6 +605,30 @@ async function perform(key,data,control){
   }
   if(!signedIn()) return;
   switch(key){
+    case 'comment-reply':
+    case 'comment-quote': {
+      const thread=document.getElementById('comment-'+data.id);
+      const editor=thread?.querySelector(':scope > .reply-editor');
+      if(!editor) return;
+      const quote=key==='comment-quote'?thread.querySelector(':scope > .comment-main .comment-text')?.textContent:'';
+      editor.innerHTML=replyForm(data.post,data.id,'',quote);
+      editor.querySelector('textarea').focus();
+      return;
+    }
+    case 'comment-like': {
+      const result=await api('comments/'+id+'/like','POST',{active:data.active==='true'});
+      control.dataset.active=String(!result.active);
+      control.setAttribute('aria-pressed',String(result.active));
+      control.setAttribute('aria-label',result.active?'Убрать лайк':'Поставить лайк');
+      control.innerHTML=icon('heart',17)+(result.likes||'Лайк');
+      return;
+    }
+    case 'comment-pin':
+      await api('comments/'+id+'/pin','POST',{active:data.active==='true'});
+      return loadComments(data.post);
+    case 'comment-report':
+      return open('Пожаловаться на комментарий',form('comment-report-form',
+        area('reason','Причина','required maxlength="400"'),'Отправить',idAttr(data.id)));
     case 'comment-delete':
       await api('comments/'+id,'DELETE',{});
       return render();
@@ -745,9 +801,17 @@ const composerContext={
 async function save(t){
   const fields=new FormData(t), values=Object.fromEntries(fields);
   if(t.classList.contains('comment-form')){
-    await api('posts/'+uri(t.dataset.post)+'/comments','POST',{body:values.body});
-    await render();
-    document.getElementById('comments-'+t.dataset.post)?.querySelector('input')?.focus();
+    const {post,parent}=t.dataset;
+    await api('posts/'+uri(post)+'/comments','POST',{body:values.body,parent:parent||null});
+    if(parent){
+      const thread=document.getElementById('comment-'+parent);
+      thread?.querySelector(':scope > .thread-children > .reply-list')?.replaceChildren();
+      t.remove();
+      await loadReplies(parent,post);
+    }else{
+      await loadComments(post);
+      document.getElementById('comments-'+post)?.querySelector('textarea')?.focus();
+    }
     return;
   }
   let destination;
@@ -757,6 +821,11 @@ async function save(t){
       tell('Демопрофиль создан.');
       destination=['feed'];
       break;
+    case 'comment-report-form':
+      await api('comments/'+uri(t.dataset.id)+'/report','POST',{reason:values.reason});
+      tell('Жалоба отправлена.');
+      dialog.close();
+      return;
     case 'quote-form':
       await api('posts/'+uri(t.dataset.id)+'/repost','POST',{quote:values.quote});
       break;

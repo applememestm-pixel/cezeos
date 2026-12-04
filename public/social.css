@@ -260,3 +260,15 @@ dialog[open]::backdrop { animation: fade-in .18s ease-out; }
 .hero-bio { margin-top: .5rem; }
 .avatar.has-image { overflow: hidden; }
 .avatar.has-image img { width: 100%; height: 100%; object-fit: cover; }
+
+.comment-sort { margin-bottom: .35rem; }
+.comment-main { display: flex; align-items: flex-start; gap: .55rem; }
+.comment-content { min-width: 0; width: 100%; }
+.comment-tools { flex-wrap: wrap; gap: .1rem .35rem; }
+.comment-tools .ghost { min-height: 30px; padding: .2rem .35rem; }
+.thread-children { margin-top: .55rem; }
+.reply-list:not(:empty) { display: grid; gap: .6rem; padding-left: .55rem; border-left: 1px solid var(--line); }
+.thread-continuation > .thread-children > .reply-list { padding-left: 0; border-left: none; }
+.reply-editor:not(:empty) { margin-top: .45rem; }
+.comment-form { flex-wrap: wrap; }
+.comment-form textarea { flex: 1 1 10rem; min-height: 3.25rem; }
