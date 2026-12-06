@@ -1,5 +1,7 @@
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { start } from './testkit.mjs';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -8,6 +10,14 @@ import { fileURLToPath } from 'node:url';
 
 const root = dirname(fileURLToPath(import.meta.url));
 let server, directory, url;
+const isolatedServer = new AsyncLocalStorage();
+function wikiTest(name, run) {
+  return test(name, async t => {
+    const app = await start();
+    t.after(() => app.stop());
+    return isolatedServer.run(app.url, run);
+  });
+}
 
 beforeEach(async () => {
   directory = await mkdtemp(resolve(root, 'data-test-'));
@@ -30,7 +40,7 @@ afterEach(async () => {
 });
 
 async function call(path, { method = 'GET', cookie, data, status = 200, headers = {} } = {}) {
-  const response = await fetch(url + path, {
+  const response = await fetch((isolatedServer.getStore() ?? url) + path, {
     method, headers: { ...(data ? {'Content-Type':'application/json'} : {}), ...(cookie ? { Cookie: cookie } : {}), ...headers },
     ...(data ? { body: JSON.stringify(data) } : {})
   });
@@ -42,6 +52,38 @@ async function asUser(name) {
   const response = await call('api/session/demo', { method: 'POST', data: { name }, status: 201 });
   return { user: (await response.json()).profile, cookie: response.headers.get('set-cookie').split(';')[0] };
 }
+
+test('CeZeOs ID returns the current account and requires a valid session', async () => {
+  const first = await asUser('Первый аккаунт ID');
+  const second = await asUser('Второй аккаунт ID');
+  await call('api/account/id', { status: 401 });
+  for (const { user, cookie } of [first, second]) {
+    const response = await call('api/account/id', { cookie });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), { id: user.id });
+  }
+  const { user, cookie } = first;
+  await call('api/profiles/' + user.id, { method: 'PATCH', cookie, data: { name: 'Новое имя' } });
+  assert.deepEqual(await (await call('api/account/id', { cookie })).json(), { id: user.id });
+  await call('api/session', { method: 'DELETE', cookie, data: {} });
+  await call('api/account/id', { cookie, status: 401 });
+});
+
+test('the main page promotes CeZeOs and links to the social app', async () => {
+  const home = await (await call('')).text();
+  assert.match(home, /Независимая.*соцсеть/);
+  assert.match(home, /href="\/socials#feed"/);
+  assert.match(home, /href="\/socials#register"/);
+  assert.match(home, /id="projects"/);
+  assert.match(home, /src="\/home\.js"/);
+  for (const route of ['socials', 'socials/']) {
+    const app = await (await call(route)).text();
+    assert.match(app, /src="\/app\.js"/);
+  }
+  const manifest = await (await call('manifest.webmanifest')).json();
+  assert.equal(manifest.start_url, '/socials');
+  assert.equal(manifest.id, '/');
+});
 
 test('shell, demo sessions, media visibility, friends, reactions, and comments', async () => {
   const home = await (await call('')).text();
@@ -59,7 +101,7 @@ test('shell, demo sessions, media visibility, friends, reactions, and comments',
   const a = await asUser('Первый автор'), b = await asUser('Второй автор');
   const response = await call('api/posts', {
     method: 'POST', cookie: a.cookie, status: 201,
-    data: { body: 'закрытое вложение', title: 'Запись', visibility: 'friends', media: { mime: 'audio/mpeg', data: 'SUQzBA==' } }
+    data: { body: 'закрытое вложение', title: 'Запись', visibility: 'friends', media: { mime: 'audio/mpeg', data: 'SUQzAQIDBA==' } /* ID3 + 4 байта: проверяется сигнатура */ }
   });
   const { id } = await response.json();
   await call('api/posts/' + id, { status: 404 });
@@ -110,7 +152,7 @@ const page = (cookie, id) => call('api/wiki/' + id, { cookie }).then(r => r.json
 const edit = (who, id, revision, body, status = 201) =>
   call('api/wiki/' + id, { method: 'POST', cookie: who.cookie, data: { title: 'Статья', body, revision }, status });
 
-test('wiki: the four modes, checked on the server', async () => {
+wikiTest('wiki: the four modes, checked on the server', async () => {
   const owner = await asUser('Владелец вики'), m = await asUser('Участник вики'), e = await asUser('Редактор вики');
   const outsider = await asUser('Посторонний');
   const g = await community(owner, m, e);
@@ -148,7 +190,7 @@ test('wiki: the four modes, checked on the server', async () => {
   assert.deepEqual(view.versions.map(v => v.revision), [7, 6, 5, 4, 3, 2, 1]);
 });
 
-test('wiki: suggestions, conflicts, diff, rollback and the log', async () => {
+wikiTest('wiki: suggestions, conflicts, diff, rollback and the log', async () => {
   const owner = await asUser('Модератор предложений'), m = await asUser('Предлагающий'), e = await asUser('Принимающий');
   const g = await community(owner, m, e);
   await call('api/groups/' + g + '/wiki', { method: 'POST', cookie: owner.cookie, data: { mode: 'suggest' } });
@@ -190,7 +232,7 @@ test('wiki: suggestions, conflicts, diff, rollback and the log', async () => {
   assert.ok((await (await call('api/groups/' + g + '/wiki-log', { cookie: owner.cookie })).json()).some(x => x.action === 'group-mode'));
 });
 
-test('wiki: a closed community\'s pages stay inside it; old articles keep working', async () => {
+wikiTest('wiki: a closed community\'s pages stay inside it; old articles keep working', async () => {
   const owner = await asUser('Закрытый владелец'), outsider = await asUser('Снаружи');
   const { id: g } = await (await call('api/groups', { method: 'POST', cookie: owner.cookie, data: { name: 'Тайный круг', closed: true }, status: 201 })).json();
   const { id } = await (await call('api/wiki', { method: 'POST', cookie: owner.cookie, data: { title: 'Внутри', body: 'секрет', group: g }, status: 201 })).json();
@@ -229,7 +271,7 @@ test('bookmarks are private, idempotent, and respect current visibility', async 
   assert.deepEqual(await list(b), []);
 });
 
-test('wiki: no way around the rights through the API', async () => {
+wikiTest('wiki: no way around the rights through the API', async () => {
   const owner = await asUser('Владелец ACL'), ed = await asUser('Бывший редактор'), mod = await asUser('Бывший модератор'), m = await asUser('Участник ACL');
   const g = await community(owner, ed, mod, m);
   await call('api/groups/' + g + '/wiki', { method: 'POST', cookie: owner.cookie, data: { mode: 'suggest' } });
@@ -260,18 +302,18 @@ test('wiki: no way around the rights through the API', async () => {
   await call('api/wiki/' + id + '/rollback', { method: 'POST', cookie: owner.cookie, data: { revision: 99, current: 1 }, status: 400 });
 });
 
-test('wiki: simultaneous edits and rollbacks — one wins, none is lost silently', async () => {
+wikiTest('wiki: simultaneous edits and rollbacks — one wins, none is lost silently', async () => {
   const owner = await asUser('Одновременный'), a = await asUser('Правка А'), b = await asUser('Правка Б');
   const g = await community(owner, a, b);
   const { id } = await (await call('api/wiki', { method: 'POST', cookie: owner.cookie, data: { title: 'Гонка', body: 'v1', group: g }, status: 201 })).json();
-  const send = (who, body) => fetch(url + 'api/wiki/' + id, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: who.cookie }, body: JSON.stringify({ title: 'Гонка', body, revision: 1 }) }).then(r => r.status);
+  const send = (who, body) => fetch((isolatedServer.getStore() ?? url) + 'api/wiki/' + id, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: who.cookie }, body: JSON.stringify({ title: 'Гонка', body, revision: 1 }) }).then(r => r.status);
   const statuses = await Promise.all([send(a, 'от А'), send(b, 'от Б'), send(owner, 'от владельца'), send(a, 'ещё от А')]);
   assert.equal(statuses.filter(s => s === 201).length, 1, String(statuses));
   assert.equal(statuses.filter(s => s === 409).length, 3);
   const view = await page(a.cookie, id);
   assert.equal(view.versions.length, 2);
   // Two rollbacks at once against the same current version: one.
-  const back = who => fetch(url + 'api/wiki/' + id + '/rollback', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: who.cookie }, body: JSON.stringify({ revision: 1, current: 2 }) }).then(r => r.status);
+  const back = who => fetch((isolatedServer.getStore() ?? url) + 'api/wiki/' + id + '/rollback', { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: who.cookie }, body: JSON.stringify({ revision: 1, current: 2 }) }).then(r => r.status);
   const rb = await Promise.all([back(a), back(b)]);
   assert.deepEqual(rb.sort(), [201, 409]);
   const after = await page(a.cookie, id);
@@ -280,7 +322,7 @@ test('wiki: simultaneous edits and rollbacks — one wins, none is lost silently
 });
 
 // Review of #3 (27.11): each of these got around the rights before its fix.
-test('wiki: a protected page, joining again, and a closed community through the API', async () => {
+wikiTest('wiki: a protected page, joining again, and a closed community through the API', async () => {
   const owner = await asUser('Владелец защиты'), ed = await asUser('Редактор защиты'), m = await asUser('Участник защиты');
   const g = await community(owner, ed, m);
   await call('api/groups/' + g + '/wiki', { method: 'POST', cookie: owner.cookie, data: { mode: 'suggest' } });

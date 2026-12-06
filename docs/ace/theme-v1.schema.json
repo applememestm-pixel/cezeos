@@ -1,0 +1,425 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ACE v1 theme layer",
+  "type": "object",
+  "required": [
+    "version",
+    "tokens"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "palette": {
+          "enum": [
+            "default",
+            "indigo",
+            "amber",
+            "aquamarine",
+            "cezeos",
+            "cezeos-light",
+            "github-dark",
+            "github-light",
+            "vscode-dark",
+            "vscode-light",
+            "darcula",
+            "dracula",
+            "one-dark",
+            "tokyo-night",
+            "nord",
+            "catppuccin-mocha",
+            "catppuccin-latte",
+            "gruvbox",
+            "monokai",
+            "solarized-dark",
+            "solarized-light",
+            "rose-pine-dawn",
+            "tg-night",
+            "tg-day"
+          ]
+        },
+        "typography": {
+          "enum": [
+            "system",
+            "serif",
+            "mono"
+          ]
+        },
+        "textSize": {
+          "enum": [
+            "standard",
+            "large"
+          ]
+        },
+        "corners": {
+          "enum": [
+            "standard",
+            "square",
+            "rounded"
+          ]
+        },
+        "density": {
+          "enum": [
+            "standard",
+            "compact"
+          ]
+        },
+        "direction": {
+          "enum": ["system", "ltr", "rtl"]
+        },
+        "iconStyle": {
+          "enum": [
+            "outline",
+            "fill"
+          ]
+        },
+        "iconSet": { "enum": ["standard", "angular"] },
+        "avatarShape": { "enum": ["system", "round", "rounded"] },
+        "presenceStyle": { "enum": ["dot", "ring"] },
+        "iconSize": {
+          "enum": [
+            "standard",
+            "large"
+          ]
+        },
+        "iconWeight": {
+          "enum": [
+            "standard",
+            "heavy"
+          ]
+        },
+        "iconColor": {
+          "enum": [
+            "standard",
+            "accent"
+          ]
+        },
+        "motion": {
+          "enum": [
+            "system",
+            "reduced"
+          ]
+        }
+      }
+    },
+    "colors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "light": {
+          "$ref": "#/$defs/palette"
+        },
+        "dark": {
+          "$ref": "#/$defs/palette"
+        }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "radius": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 28
+        },
+        "button": {
+          "type": "integer",
+          "minimum": 40,
+          "maximum": 56
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 44,
+          "maximum": 64
+        },
+        "gap": {
+          "type": "integer",
+          "minimum": 6,
+          "maximum": 28
+        },
+        "sidebar": {
+          "type": "integer",
+          "minimum": 170,
+          "maximum": 260
+        },
+        "avatar": {
+          "type": "integer",
+          "minimum": 28,
+          "maximum": 56
+        },
+        "icon": {
+          "type": "integer",
+          "minimum": 18,
+          "maximum": 30
+        },
+        "input": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 24
+        },
+        "zoom": {
+          "type": "integer",
+          "minimum": 90,
+          "maximum": 120
+        },
+        "blur": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "alpha": {
+          "type": "integer",
+          "minimum": 88,
+          "maximum": 100
+        },
+        "wallpaperZoom": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 150
+        },
+        "wallpaperBlur": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16
+        },
+        "panelSide": {
+          "enum": [
+            "start",
+            "end"
+          ]
+        },
+        "scrollbars": {
+          "enum": [
+            "standard",
+            "thin"
+          ]
+        },
+        "selection": {
+          "enum": [
+            "standard",
+            "accent"
+          ]
+        },
+        "activeMark": {
+          "enum": [
+            "standard",
+            "underline"
+          ]
+        },
+        "motionSpeed": {
+          "enum": [
+            "standard",
+            "fast",
+            "slow"
+          ]
+        },
+        "shadows": {
+          "enum": [
+            "standard",
+            "subtle",
+            "none"
+          ]
+        },
+        "wallpaperPosition": {
+          "enum": [
+            "center",
+            "top",
+            "bottom"
+          ]
+        },
+        "wallpaperPattern": {
+          "enum": [
+            "none",
+            "dots",
+            "grid"
+          ]
+        },
+        "pageMotion": {
+          "enum": [
+            "standard",
+            "fade",
+            "none"
+          ]
+        },
+        "chatMotion": {
+          "enum": [
+            "standard",
+            "fade",
+            "none"
+          ]
+        },
+        "messageMotion": {
+          "enum": [
+            "standard",
+            "fade",
+            "none"
+          ]
+        },
+        "reactionMotion": {
+          "enum": [
+            "standard",
+            "fade",
+            "none"
+          ]
+        },
+        "notificationMotion": {
+          "enum": [
+            "standard",
+            "fade",
+            "none"
+          ]
+        }
+      }
+    },
+    "typography": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interface": {
+          "$ref": "#/$defs/typography"
+        },
+        "messages": {
+          "$ref": "#/$defs/typography"
+        },
+        "headings": {
+          "$ref": "#/$defs/typography"
+        },
+        "usernames": {
+          "$ref": "#/$defs/typography"
+        },
+        "communities": {
+          "$ref": "#/$defs/typography"
+        },
+        "code": {
+          "$ref": "#/$defs/typography"
+        },
+        "metadata": {
+          "$ref": "#/$defs/typography"
+        },
+        "emoji": {
+          "$ref": "#/$defs/typography"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "palette": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bg": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "bar": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "surface": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "raised": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "muted": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "accent": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "secondary": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "button": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "buttonText": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "hover": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "active": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "line": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "lineStrong": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        },
+        "backdrop": {
+          "type": "string",
+          "pattern": "^#[0-9a-f]{6}$"
+        }
+      }
+    },
+    "typography": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "family": {
+          "enum": [
+            "sans",
+            "serif",
+            "mono",
+            "portable"
+          ]
+        },
+        "fallback": {
+          "enum": [
+            "system",
+            "sans",
+            "serif",
+            "mono",
+            "emoji"
+          ]
+        },
+        "italic": {
+          "type": "boolean"
+        },
+        "scale": {
+          "type": "integer",
+          "minimum": 85,
+          "maximum": 145
+        },
+        "weight": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 800
+        },
+        "lineHeight": {
+          "type": "integer",
+          "minimum": 115,
+          "maximum": 190
+        },
+        "tracking": {
+          "type": "integer",
+          "minimum": -2,
+          "maximum": 8
+        }
+      }
+    }
+  }
+}

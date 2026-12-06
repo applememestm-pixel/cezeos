@@ -1,7 +1,8 @@
 ARG NODE_IMAGE=node:24-bookworm-slim
 FROM ${NODE_IMAGE}
 WORKDIR /app
-COPY --chown=node:node package.json server.mjs store.mjs telegram.mjs region.mjs governance.mjs ecosystem.mjs limits.mjs operator.mjs wiki.mjs ./
+COPY --chown=node:node package.json server.mjs store.mjs telegram.mjs region.mjs governance.mjs ecosystem.mjs operator.mjs demo.mjs wiki.mjs limits.mjs ./
+COPY --chown=node:node db ./db
 COPY --chown=node:node lib ./lib
 COPY --chown=node:node public ./public
 RUN install -d -m 0700 -o node -g node /data && touch /data/.cezeos && chown node:node /data/.cezeos

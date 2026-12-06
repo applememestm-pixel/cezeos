@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c0f0d">
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/social.css">
+  <title>Оформление CeZeOs</title>
+  <script src="/theme.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body data-appearance-only>
+  <a class="skip" href="#main" id="skip">К содержанию</a>
+  <header class="top"><div class="top-inner">
+    <span class="brand"><img src="/assets/icon.svg" alt="" width="34" height="34"><span>CeZeOs</span></span>
+  </div></header>
+  <div class="appearance-shell">
+    <main id="main" tabindex="-1" aria-busy="true">
+      <h1>Оформление</h1>
+      <p>Загружаем настройки…</p>
+      <noscript><p>Для интерактивного предпросмотра откройте эту страницу в браузере с JavaScript.</p></noscript>
+    </main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-top"><h2 id="dialog-title"></h2><button type="button" class="icon-button" id="close" aria-label="Закрыть" data-icon="x"></button></div>
+    <div id="dialog-body"></div>
+    <p id="dialog-error" role="alert" hidden></p>
+  </dialog>
+  <div id="popover" role="dialog" hidden></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

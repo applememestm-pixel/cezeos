@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Эфир · CeZeOs</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/theme.js"></script>
+  <script type="module" src="/live.js"></script>
+</head>
+<body>
+  <header class="top"><div class="top-inner"><a class="brand" href="/">CeZeOs</a></div></header>
+  <main class="panel">
+    <h1 id="live-title">Прямой эфир</h1>
+    <p id="status" role="status"></p>
+    <form id="broadcast">
+      <label>Название <input name="title" maxlength="120" required></label>
+      <button class="btn primary">Начать трансляцию экрана</button>
+    </form>
+    <button class="btn primary" id="watch" hidden>Смотреть эфир</button>
+    <button class="btn" id="stop" hidden>Выйти из эфира</button>
+    <p id="share" hidden><label>Ссылка для зрителей <input id="share-url" readonly></label></p>
+    <video id="video" width="960" controls playsinline hidden></video>
+  </main>
+</body>
+</html>

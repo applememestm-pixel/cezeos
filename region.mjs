@@ -1,5 +1,6 @@
 import { createHash, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { get } from 'node:http';
 import { join } from 'node:path';
 
 function fingerprint(publicKey) {
@@ -13,6 +14,29 @@ function endpoint(value) {
     throw new Error('Адрес Региона должен быть HTTPS либо локальным HTTP.');
   }
   return url.origin;
+}
+
+const feedPath = '/api/federation/public-feed';
+
+function fetchViaFilateron(peer, signal) {
+  // The local Filateron client forwards this port to the configured remote Region.
+  return new Promise((resolve, reject) => {
+    const request = get({
+      hostname: '127.0.0.1',
+      port: peer.filateronPort,
+      path: feedPath,
+      headers: { Host: new URL(peer.origin).host },
+      signal
+    }, response => {
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        response.destroy();
+        reject(new Error('Регион недоступен через Filateron.'));
+        return;
+      }
+      resolve(response);
+    });
+    request.once('error', reject);
+  });
 }
 
 function keyFor(folder) {
@@ -41,7 +65,12 @@ export function openRegion(folder, env) {
   if (!Array.isArray(configured) || configured.length > 8) throw new Error('CEZEOS_PEERS допускает до восьми Регионов.');
   const peers = configured.map(item=>{
     if (!/^[A-Za-z0-9_-]{43}$/.test(item.id)) throw new Error('Укажите ID доверенного Региона.');
-    return { origin:endpoint(item.origin), id:item.id };
+    const { filateronPort } = item;
+    if (filateronPort !== undefined &&
+        (!Number.isInteger(filateronPort) || filateronPort < 1 || filateronPort > 65535)) {
+      throw new Error('Порт Filateron должен быть целым числом от 1 до 65535.');
+    }
+    return { origin:endpoint(item.origin), id:item.id, filateronPort };
   });
   if (new Set(peers.map(item=>item.id)).size !== peers.length) throw new Error('Регион указан несколько раз.');
   const cache = new Map();
@@ -67,6 +96,22 @@ export function openRegion(folder, env) {
       const body = Buffer.from(JSON.stringify({type:'public-feed',region:descriptor,time:Date.now(),posts,governance})).toString('base64url');
       return { body, signature:sign(null,message(body),key).toString('base64url') };
     },
+    cosmeticGrant(claims) {
+      const body=Buffer.from(JSON.stringify(claims)).toString('base64url');
+      return {proof:body+'.'+sign(null,Buffer.from('cezeos-ace-entitlements-v1.'+body),key).toString('base64url')};
+    },
+    crosspostIntent(claims) {
+      const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
+      return body + '.' + sign(null, Buffer.from('cezeos-aquamarine-crosspost-intent-v1.' + body), key).toString('base64url');
+    },
+    telegramLookup(claims) {
+      const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
+      return body + '.' + sign(null, Buffer.from('cezeos-aquamarine-telegram-lookup-v1.' + body), key).toString('base64url');
+    },
+    shareReceipt(claims) {
+      const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
+      return body + '.' + sign(null, Buffer.from('cezeos-aquamarine-share-v1.' + body), key).toString('base64url');
+    },
     ecosystemGrant(claims) {
       const id = 'cezeos:' + descriptor.id + ':' + claims.sub;
       const body=Buffer.from(JSON.stringify({...claims,sub:id,region:descriptor.id})).toString('base64url');
@@ -84,11 +129,21 @@ export function openRegion(folder, env) {
 }
 
 async function readPeer(peer) {
-  const response=await fetch(peer.origin+'/api/federation/public-feed',{redirect:'error',signal:AbortSignal.timeout(3500)});
-  if (!response.ok || !response.body) throw new Error('Регион недоступен.');
+  const signal=AbortSignal.timeout(3500);
+  let stream;
+  if (peer.filateronPort !== undefined) {
+    stream=await fetchViaFilateron(peer, signal);
+  } else {
+    const response=await fetch(peer.origin+feedPath,{redirect:'error',signal});
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      throw new Error('Регион недоступен.');
+    }
+    stream=response.body;
+  }
   const chunks=[];
   let length=0;
-  for await (const chunk of response.body) {
+  for await (const chunk of stream) {
     length += chunk.length;
     if (length>512000) throw new Error('Ответ Региона слишком большой.');
     chunks.push(chunk);

@@ -68,7 +68,9 @@ export function validateTelegramToken(token, keys, config, attempt, now) {
     throw new Error('Invalid Telegram identity claims');
   }
   const name = typeof claims.name === 'string' ? [...claims.name.trim()].slice(0, 45).join('') : '';
-  return { subject: claims.sub, name: name || 'Участник CeZeOs' };
+  const id = Number.isSafeInteger(claims.id) && claims.id > 0 ? String(claims.id) : claims.id;
+  const telegramId = typeof id === 'string' && /^[1-9]\d{0,19}$/.test(id) ? id : null;
+  return { subject: claims.sub, name: name || 'Участник CeZeOs', ...(telegramId && { telegramId }) };
 }
 
 async function telegramJson(path, init) {
@@ -89,7 +91,8 @@ export function telegramLogin(config, authenticate) {
   const callbackPath = '/api/auth/telegram/callback';
   const loginError = (destination, reason) => destination === '/santa'
     ? '/santa?auth=' + reason : '/socials?auth=' + reason + '#login';
-  const callbackCookie = (value, age) => 'cezeos_telegram=' + value + '; Path=' + callbackPath +
+  const cookieName = state => 'cezeos_telegram_' + state;
+  const callbackCookie = (state, value, age) => cookieName(state) + '=' + value + '; Path=' + callbackPath +
     '; HttpOnly; SameSite=Lax; Max-Age=' + age + (config.secure ? '; Secure' : '');
   return async (req,res,url) => {
     const available = config && req.headers.host === config.host;
@@ -109,18 +112,20 @@ export function telegramLogin(config, authenticate) {
         scope: 'openid profile', state, nonce: attempt.nonce, code_challenge_method: 'S256',
         code_challenge: sha256(attempt.codeVerifier).toString('base64url')
       });
-      return redirect(res, issuer + '/auth?' + query, [callbackCookie(cookie, transactionAge)]);
+      return redirect(res, issuer + '/auth?' + query, [callbackCookie(state, cookie, transactionAge)]);
     }
     const state = url.searchParams.get('state');
     const attempt = attempts.get(state);
-    const browser = req.headers.cookie?.match(/(?:^|;\s*)cezeos_telegram=([-\w]{43})(?:;|$)/)?.[1];
+    const prefix = cookieName(state) + '=';
+    const browser = req.headers.cookie?.split(';').map(part => part.trim())
+      .find(part => part.startsWith(prefix))?.slice(prefix.length);
     if (!attempt || attempt.created + transactionAge <= now || !browser ||
         !equalSecret(sha256(browser).toString('hex'), attempt.browser)) {
       return redirect(res, '/socials?auth=failed#login');
     }
 
     attempts.delete(state);
-    const expiredCookie = callbackCookie('',0);
+    const expiredCookie = callbackCookie(state, '', 0);
     const code = url.searchParams.get('code');
     if (url.searchParams.get('error') === 'access_denied') return redirect(res, loginError(attempt.destination, 'cancelled'), [expiredCookie]);
     if (!code || code.length > 2048) return redirect(res, loginError(attempt.destination, 'failed'), [expiredCookie]);
@@ -136,7 +141,7 @@ export function telegramLogin(config, authenticate) {
         telegramJson('/.well-known/jwks.json')
       ]);
       const profile = validateTelegramToken(token.id_token, jwks.keys, config, attempt, Math.floor(Date.now()/1000));
-      const session = authenticate(profile);
+      const session = await authenticate(profile);
       return redirect(res, attempt.destination, [expiredCookie, session]);
     } catch {
       return redirect(res, loginError(attempt.destination, 'failed'), [expiredCookie]);

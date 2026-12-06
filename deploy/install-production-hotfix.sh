@@ -48,4 +48,3 @@ if ! up || ! smoke; then
   up
   exit 1
 fi
-

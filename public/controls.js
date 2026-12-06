@@ -66,12 +66,13 @@ function timestamp(seconds) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2,'0');
 }
 
-export function player(kind, source, title, credit) {
+export function player(kind, source, title, credit, { poster = '', cover = '' } = {}) {
   const video = kind === 'video';
-  const data = ' src="'+html(source)+'" preload="'+(video?'metadata':'none')+'"';
+  const data = ' src="'+html(source)+'" preload="'+(video&&!poster?'metadata':'none')+'"'+(poster?' poster="'+html(poster)+'"':'');
   return '<div class="player'+(video?' player-video':' player-audio')+'" data-player>'+
     (video?'<video class="media" playsinline'+data+' aria-label="'+html(title)+'"></video>':'<audio hidden'+data+'></audio>')+
-    '<div class="player-main"><button type="button" class="player-play" data-player-action="play" aria-label="Воспроизвести">'+icon('play',19)+'</button>'+
+    '<div class="player-main">'+(cover?'<img class="player-cover" src="'+html(cover)+'" alt="" loading="lazy" decoding="async">':'')+
+    '<button type="button" class="player-play" data-player-action="play" aria-label="Воспроизвести">'+icon('play',19)+'</button>'+
     '<div class="player-info"><h3>'+html(title)+'</h3><div class="muted small">'+html(credit)+'</div></div>'+
     '<button type="button" class="icon-button player-extra" data-player-action="mute" aria-label="Выключить звук" aria-pressed="false">'+icon('volume',19)+'</button>'+
     (video?'<button type="button" class="icon-button player-extra" data-player-action="fullscreen" aria-label="На весь экран">'+icon('fullscreen',18)+'</button>':'')+'</div>'+
