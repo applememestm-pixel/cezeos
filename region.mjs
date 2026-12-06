@@ -104,6 +104,10 @@ export function openRegion(folder, env) {
       const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
       return body + '.' + sign(null, Buffer.from('cezeos-aquamarine-crosspost-intent-v1.' + body), key).toString('base64url');
     },
+    telegramLookup(claims) {
+      const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
+      return body + '.' + sign(null, Buffer.from('cezeos-aquamarine-telegram-lookup-v1.' + body), key).toString('base64url');
+    },
     shareReceipt(claims) {
       const body = Buffer.from(JSON.stringify(claims)).toString('base64url');
       return body + '.' + sign(null, Buffer.from('cezeos-aquamarine-share-v1.' + body), key).toString('base64url');

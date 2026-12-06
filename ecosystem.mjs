@@ -12,6 +12,10 @@ export function createEcosystem(db, region, env, onLink = () => {}) {
   const issuer=env.CEZEOS_AQUAMARINE_ISSUER;
   const encodedKey=env.CEZEOS_AQUAMARINE_PUBLIC_KEY;
   const active=Boolean(issuer && encodedKey && region.descriptor.origin);
+  const telegramBridge = env.CEZEOS_AQUAMARINE_TELEGRAM_BRIDGE === '1';
+  if (telegramBridge && (!active || env.CEZEOS_ID_ORIGIN !== region.descriptor.origin)) {
+    throw new Error('Для переноса Telegram требуется доверенный Aquamarine и CeZeOs ID на этом регионе.');
+  }
   let key;
   if (active) {
     const url=new URL(issuer);
@@ -23,6 +27,9 @@ export function createEcosystem(db, region, env, onLink = () => {}) {
     CREATE TABLE IF NOT EXISTS aquamarine_links (
       member TEXT PRIMARY KEY REFERENCES profiles, issuer TEXT NOT NULL, subject TEXT NOT NULL,
       linked_at INTEGER NOT NULL, UNIQUE(issuer,subject)
+    );
+    CREATE TABLE IF NOT EXISTS aquamarine_telegram_inherited (
+      member TEXT PRIMARY KEY REFERENCES profiles ON DELETE CASCADE
     );
     CREATE TABLE IF NOT EXISTS aquamarine_link_requests (
       member TEXT PRIMARY KEY REFERENCES profiles, challenge TEXT NOT NULL, expires INTEGER NOT NULL
@@ -111,6 +118,55 @@ export function createEcosystem(db, region, env, onLink = () => {}) {
   }
 
   return {
+    async telegramAccount(telegramId) {
+      if (!telegramBridge) return undefined;
+      if (!telegramId) fail(403, 'Telegram не передал подтверждённый ID аккаунта.');
+      const nonce = randomBytes(24).toString('base64url');
+      const audience = region.descriptor.origin;
+      const intent = region.telegramLookup({ iss: audience, aud: issuer, nonce, telegram_id: telegramId, exp: Date.now() + 30000 });
+      const response = await fetch(issuer + '/v1/cezeos/telegram-lookup', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ intent }), redirect: 'error', signal: AbortSignal.timeout(5000)
+      });
+      if (!response.ok) fail(502, 'Aquamarine не подтвердил привязку Telegram.');
+      const { proof } = await response.json();
+      const claims = verified(proof, 'aquamarine-cezeos-telegram-link-v1');
+      const now = Date.now();
+      if (claims.iss !== issuer || claims.aud !== audience || claims.nonce !== nonce ||
+          claims.telegram_id !== telegramId || !Number.isSafeInteger(claims.exp) ||
+          claims.exp <= now || claims.exp > now + 30000) fail(403, 'Ответ Aquamarine не соответствует запросу.');
+      if (claims.account === null) return null;
+      const { handle, subject, subjects } = claims.account ?? {};
+      if (!validAquaNickname(handle) || !Array.isArray(subjects) || subjects[0] !== subject || subjects.length > 12 ||
+          subjects.some(entry => typeof entry !== 'string' || !/^[\w-]{43}$/.test(entry))) {
+        fail(403, 'Некорректная привязка Aquamarine.');
+      }
+      return { handle, subject, subjects };
+    },
+    inheritTelegram(existingMember, account, createMember) {
+      if (!account) {
+        if (existingMember && db.prepare('SELECT 1 FROM aquamarine_telegram_inherited WHERE member=?').get(existingMember)) {
+          fail(403, 'Аккаунт Telegram больше не подтверждён в Aquamarine.');
+        }
+        return existingMember ?? createMember();
+      }
+      const find = db.prepare('SELECT member FROM aquamarine_links WHERE issuer=? AND subject=?');
+      const owners = new Set(account.subjects.map(subject => find.get(issuer, subject)?.member).filter(Boolean));
+      if (owners.size > 1 || existingMember && owners.size && !owners.has(existingMember)) {
+        fail(409, 'Обнаружены разные профили CeZeOs. Требуется подтверждение владельца.');
+      }
+      const member = existingMember ?? owners.values().next().value ?? createMember();
+      const current = linkFor(member);
+      if (current && (current.issuer !== issuer || !account.subjects.includes(current.subject))) {
+        fail(409, 'Этот профиль подключён к другому аккаунту Aquamarine.');
+      }
+      if (!current) {
+        db.prepare('INSERT INTO aquamarine_links VALUES (?,?,?,?)').run(member, issuer, account.subject, Date.now());
+        onLink(issuer, account.subject, account.handle);
+      }
+      db.prepare('INSERT OR IGNORE INTO aquamarine_telegram_inherited VALUES (?)').run(member);
+      return member;
+    },
     communityBinding(member, group) {
       ownCommunity(group, member);
       const current = bindingFor(group);

@@ -27,7 +27,7 @@ test('Telegram sign-in binds a one-time authorization code to its browser and va
     const challenge = createHash('sha256').update(options.body.get('code_verifier')).digest('base64url');
     assert.equal(challenge, exchange.searchParams.get('code_challenge'));
     const now = Math.floor(Date.now() / 1000);
-    const claims = { iss: 'https://oauth.telegram.org', aud: config.clientId, sub: 'stable-subject',
+    const claims = { iss: 'https://oauth.telegram.org', aud: config.clientId, sub: 'stable-subject', id: 987654321,
       nonce: validNonce ? exchange.searchParams.get('nonce') : 'other', iat: now, exp: now + 90, name: 'Автор' };
     const unsigned = encode({ alg: 'RS256', kid: key.kid }) + '.' + encode(claims);
     const signature = sign('RSA-SHA256', Buffer.from(unsigned), privateKey).toString('base64url');
@@ -53,6 +53,7 @@ test('Telegram sign-in binds a one-time authorization code to its browser and va
     assert.match(data['Set-Cookie'][0], /Secure/);
     return {
       cookie: data['Set-Cookie'][0].split(';')[0],
+      exchange,
       path: '/api/auth/telegram/callback?code=valid-code&state=' + exchange.searchParams.get('state')
     };
   }
@@ -63,7 +64,7 @@ test('Telegram sign-in binds a one-time authorization code to its browser and va
   const success = await request(first.path, first.cookie);
   assert.equal(success.Location, '/socials#feed');
   assert.equal(success['Set-Cookie'][1], 'cezeos=test-session; Secure');
-  assert.deepEqual(seen, [{ subject:'stable-subject', name:'Автор' }]);
+  assert.deepEqual(seen, [{ subject:'stable-subject', telegramId:'987654321', name:'Автор' }]);
   assert.equal((await request(first.path, first.cookie)).Location, '/socials?auth=failed#login');
   assert.equal(fetch.mock.callCount(), 2);
 
@@ -74,8 +75,21 @@ test('Telegram sign-in binds a one-time authorization code to its browser and va
   const cancelled = await start('?next=%2Fsanta');
   assert.equal((await request(cancelled.path.replace('code=valid-code', 'error=access_denied'), cancelled.cookie)).Location, '/santa?auth=cancelled');
 
+  const pendingFirst = await start();
+  const pendingSecond = await start('?next=%2Fsanta');
+  const firstName = pendingFirst.cookie.split('=')[0];
+  const secondName = pendingSecond.cookie.split('=')[0];
+  assert.notEqual(firstName, secondName);
+  const twoAttempts = pendingFirst.cookie + '; ' + pendingSecond.cookie;
+  exchange = pendingFirst.exchange;
+  const firstResult = await request(pendingFirst.path, twoAttempts);
+  assert.equal(firstResult.Location, '/socials#feed');
+  assert.ok(firstResult['Set-Cookie'][0].startsWith(firstName + '=;'));
+  exchange = pendingSecond.exchange;
+  assert.equal((await request(pendingSecond.path, pendingSecond.cookie)).Location, '/santa');
+
   validNonce = false;
   const next = await start();
   assert.equal((await request(next.path, next.cookie)).Location, '/socials?auth=failed#login');
-  assert.equal(seen.length, 3);
+  assert.equal(seen.length, 5);
 });

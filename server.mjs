@@ -132,16 +132,24 @@ function issueSession(member, secure = false) {
   return sessionCookie(token, sessionAge, secure);
 }
 
-const handleTelegram = telegramLogin(telegramConfig, account => transaction(() => {
-  let member = db.prepare('SELECT profile FROM telegram_accounts WHERE client_id = ? AND subject = ?')
-    .get(telegramConfig.clientId, account.subject)?.profile;
-  if (!member) {
-    member = randomUUID();
-    db.prepare('INSERT INTO profiles (id, name, handle, bio, color, created) VALUES (?, ?, ?, ?, ?, ?)').run(member, account.name, 'author.' + member, '', 'mint', Date.now());
-    db.prepare('INSERT INTO telegram_accounts VALUES (?, ?, ?)').run(telegramConfig.clientId, account.subject, member);
-  }
-  return issueSession(member, telegramConfig.secure);
-}));
+const handleTelegram = telegramLogin(telegramConfig, async account => {
+  const aqua = await ecosystem.telegramAccount(account.telegramId);
+  return transaction(() => {
+    const existing = db.prepare('SELECT profile FROM telegram_accounts WHERE client_id = ? AND subject = ?')
+      .get(telegramConfig.clientId, account.subject)?.profile;
+    const member = ecosystem.inheritTelegram(existing, aqua, () => {
+      const id = randomUUID();
+      db.prepare('INSERT INTO profiles (id, name, handle, bio, color, created) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, account.name, 'author.' + id, '', 'mint', Date.now());
+      return id;
+    });
+    if (!existing) db.prepare('INSERT INTO telegram_accounts VALUES (?, ?, ?)').run(telegramConfig.clientId, account.subject, member);
+    if (aqua && !passports.own(member, telegramConfig.origin).passport) {
+      passports.save(member, telegramConfig.origin, { name: account.name, bio: '', public: false });
+    }
+    return issueSession(member, telegramConfig.secure);
+  });
+});
 
 function memberFor(req) {
   const token = req.headers.cookie?.match(/(?:^|;\s*)cezeos=([a-f0-9]{64})(?:;|$)/)?.[1];
