@@ -105,7 +105,8 @@ export function telegramLogin(config, authenticate) {
       if (attempts.size >= 1000) return redirect(res, loginError(destination, 'failed'));
       const state = secret();
       const cookie = secret();
-      const attempt = { browser: sha256(cookie).toString('hex'), codeVerifier: secret(), nonce: secret(), created: now, destination };
+      const attempt = { browser: sha256(cookie).toString('hex'), codeVerifier: secret(), nonce: secret(), created: now, destination,
+        requireAquamarine: url.searchParams.get('via') === 'aquamarine' };
       attempts.set(state, attempt);
       const query = new URLSearchParams({
         redirect_uri: config.redirectUri, client_id: config.clientId, response_type: 'code',
@@ -141,10 +142,11 @@ export function telegramLogin(config, authenticate) {
         telegramJson('/.well-known/jwks.json')
       ]);
       const profile = validateTelegramToken(token.id_token, jwks.keys, config, attempt, Math.floor(Date.now()/1000));
-      const session = await authenticate(profile);
+      const session = await authenticate(profile, { requireAquamarine: attempt.requireAquamarine });
       return redirect(res, attempt.destination, [expiredCookie, session]);
-    } catch {
-      return redirect(res, loginError(attempt.destination, 'failed'), [expiredCookie]);
+    } catch (error) {
+      const reason = error?.authReason === 'aqua-link-required' ? 'aqua-link-required' : 'failed';
+      return redirect(res, loginError(attempt.destination, reason), [expiredCookie]);
     }
   };
 }

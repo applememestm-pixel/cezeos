@@ -132,8 +132,12 @@ function issueSession(member, secure = false) {
   return sessionCookie(token, sessionAge, secure);
 }
 
-const handleTelegram = telegramLogin(telegramConfig, async account => {
+const aquaTelegramEnabled = process.env.CEZEOS_AQUAMARINE_TELEGRAM_BRIDGE === '1';
+const handleTelegram = telegramLogin(telegramConfig, async (account, { requireAquamarine }) => {
   const aqua = await ecosystem.telegramAccount(account.telegramId);
+  if (requireAquamarine && !aqua) {
+    throw Object.assign(new Error('В Aquamarine не найден подтверждённый Telegram.'), { authReason: 'aqua-link-required' });
+  }
   return transaction(() => {
     const existing = db.prepare('SELECT profile FROM telegram_accounts WHERE client_id = ? AND subject = ?')
       .get(telegramConfig.clientId, account.subject)?.profile;
@@ -464,7 +468,7 @@ async function api(req, res, url) {
   }
   if (resource === 'session' && !id && method === 'GET') {
     return json(res, { profile: member ? profile(member) : null, providers: {
-      telegram: Boolean(providerOrigin), aquamarine: false, demo,
+      telegram: Boolean(providerOrigin), aquamarine: Boolean(providerOrigin && aquaTelegramEnabled), demo,
       ...(filateronShare && publicOrigin === region.descriptor.origin && { filateronShare: true })
     } });
   }

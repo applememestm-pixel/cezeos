@@ -12,7 +12,8 @@ test('Telegram sign-in binds a one-time authorization code to its browser and va
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const key = { ...publicKey.export({ format: 'jwk' }), kid: 'key', alg: 'RS256' };
   const seen = [];
-  const handle = telegramLogin(config, account => {
+  const handle = telegramLogin(config, (account, options) => {
+    if (options.requireAquamarine) throw Object.assign(new Error('unlinked'), { authReason: 'aqua-link-required' });
     seen.push(account);
     return 'cezeos=test-session; Secure';
   });
@@ -87,6 +88,9 @@ test('Telegram sign-in binds a one-time authorization code to its browser and va
   assert.ok(firstResult['Set-Cookie'][0].startsWith(firstName + '=;'));
   exchange = pendingSecond.exchange;
   assert.equal((await request(pendingSecond.path, pendingSecond.cookie)).Location, '/santa');
+
+  const aqua = await start('?via=aquamarine');
+  assert.equal((await request(aqua.path, aqua.cookie)).Location, '/socials?auth=aqua-link-required#login');
 
   validNonce = false;
   const next = await start();
