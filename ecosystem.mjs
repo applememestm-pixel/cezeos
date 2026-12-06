@@ -117,7 +117,42 @@ export function createEcosystem(db, region, env, onLink = () => {}) {
     return { member, subject: claims.sub, nonce: claims.nonce, audience: issuer, scope: claims.scope };
   }
 
+  function bindVerifiedAccount(existingMember, account, createMember) {
+    const find = db.prepare('SELECT member FROM aquamarine_links WHERE issuer=? AND subject=?');
+    const owners = new Set(account.subjects.map(subject => find.get(issuer, subject)?.member).filter(Boolean));
+    if (owners.size > 1 || existingMember && owners.size && !owners.has(existingMember)) {
+      fail(409, 'Обнаружены разные профили CeZeOs. Требуется подтверждение владельца.');
+    }
+    const member = existingMember ?? owners.values().next().value ?? createMember();
+    const current = linkFor(member);
+    if (current && (current.issuer !== issuer || !account.subjects.includes(current.subject))) {
+      fail(409, 'Этот профиль подключён к другому аккаунту Aquamarine.');
+    }
+    if (!current) {
+      db.prepare('INSERT INTO aquamarine_links VALUES (?,?,?,?)').run(member, issuer, account.subject, Date.now());
+      onLink(issuer, account.subject, account.handle);
+    }
+    return member;
+  }
+
   return {
+    loginAccount(challenge, proof, createMember) {
+      const claims = verified(proof, 'aquamarine-cezeos-link-v1');
+      const now = Date.now();
+      if (claims.iss !== issuer || claims.aud !== region.descriptor.origin ||
+          claims.purpose !== 'link' || claims.challenge !== challenge || !validAquaNickname(claims.handle) ||
+          typeof claims.sub !== 'string' || !/^[\w-]{43}$/.test(claims.sub) ||
+          !Number.isSafeInteger(claims.exp) || claims.exp <= now || claims.exp > now + 300000) {
+        fail(403, 'Подтверждение Aquamarine не подходит к запросу входа.');
+      }
+      const account = claims.account ?? { subject: claims.sub, subjects: [claims.sub] };
+      if (!Array.isArray(account.subjects) || account.subjects[0] !== account.subject ||
+          !account.subjects.includes(claims.sub) || account.subjects.length > 12 ||
+          account.subjects.some(subject => typeof subject !== 'string' || !/^[\w-]{43}$/.test(subject))) {
+        fail(403, 'Aquamarine передал некорректный аккаунт.');
+      }
+      return bindVerifiedAccount(null, { ...account, handle: claims.handle }, () => createMember(claims.handle));
+    },
     async telegramAccount(telegramId) {
       if (!telegramBridge) return undefined;
       if (!telegramId) fail(403, 'Telegram не передал подтверждённый ID аккаунта.');
@@ -150,20 +185,7 @@ export function createEcosystem(db, region, env, onLink = () => {}) {
         }
         return existingMember ?? createMember();
       }
-      const find = db.prepare('SELECT member FROM aquamarine_links WHERE issuer=? AND subject=?');
-      const owners = new Set(account.subjects.map(subject => find.get(issuer, subject)?.member).filter(Boolean));
-      if (owners.size > 1 || existingMember && owners.size && !owners.has(existingMember)) {
-        fail(409, 'Обнаружены разные профили CeZeOs. Требуется подтверждение владельца.');
-      }
-      const member = existingMember ?? owners.values().next().value ?? createMember();
-      const current = linkFor(member);
-      if (current && (current.issuer !== issuer || !account.subjects.includes(current.subject))) {
-        fail(409, 'Этот профиль подключён к другому аккаунту Aquamarine.');
-      }
-      if (!current) {
-        db.prepare('INSERT INTO aquamarine_links VALUES (?,?,?,?)').run(member, issuer, account.subject, Date.now());
-        onLink(issuer, account.subject, account.handle);
-      }
+      const member = bindVerifiedAccount(existingMember, account, createMember);
       db.prepare('INSERT OR IGNORE INTO aquamarine_telegram_inherited VALUES (?)').run(member);
       return member;
     },

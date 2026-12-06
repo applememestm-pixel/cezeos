@@ -32,9 +32,14 @@ const feedKinds=[['','Все'],['photo','Фото'],['audio','Музыка'],['v
 const scopes=[['','Всё'],['original','Оригиналы'],['reposts','Репосты и цитаты']];
 const boardVisibility=[['private','Приватная — только я'],['public','Публичная']];
 async function request(path,method='GET',body){
-  const options={method};
+  const options={method,signal:AbortSignal.timeout(12000)};
   if(body!==undefined){options.headers={'Content-Type':'application/json'}; options.body=JSON.stringify(body);}
-  const response=await fetch('/api/'+path,options);
+  let response;
+  try { response=await fetch('/api/'+path,options); }
+  catch (error) {
+    if(error.name==='TimeoutError') throw new Error('CeZeOs не ответил за 12 секунд. Проверьте подключение и повторите попытку.');
+    throw error;
+  }
   const data=await response.json();
   if(!response.ok) throw new Error(data.error||'Не удалось выполнить запрос.');
   return {data,next:response.headers.get('X-Next-Cursor')};
@@ -369,7 +374,7 @@ let aceIconDraft=savedIcon();
 let aceActionIconDraft=savedActionIcon();
 let aceResourceRequest=0;
 applySavedAce();
-const authPages = new Set(['welcome','login','register']);
+const authPages = new Set(['welcome','login','register','aquamarine-login']);
 
 function navigation(){
   if(standaloneAppearance) return;
@@ -450,8 +455,9 @@ function groupLink(group){
 }
 function sidebar(){
   if(standaloneAppearance) return;
-  $('#sidebar').innerHTML='<section class="panel side-card"><h2>Сообщества</h2>'+state.groups.slice(0,3).map(groupLink).join('')+
-    '<a href="#groups">Все сообщества</a></section><a class="panel side-wiki" href="#wiki">'+icon('book')+'<div><div class="list-title">Энциклопедия</div><small>История и проекты CeZeOs</small></div></a>';
+  const groups=state.groups.slice(0,3).map(groupLink).join('');
+  $('#sidebar').innerHTML=(groups?'<section class="panel side-card"><h2>Сообщества</h2>'+groups+
+    '<a href="#groups">Все сообщества</a></section>':'')+'<a class="panel side-wiki" href="#wiki">'+icon('book')+'<div><div class="list-title">Энциклопедия</div><small>История и проекты CeZeOs</small></div></a>';
 }
 function composeCard(group=''){
   const data='data-group="'+escape(group)+'"';
@@ -494,10 +500,11 @@ function chips(items,current,action,label){
   return '<div class="chips" aria-label="'+label+'">'+items.map(([key,title])=>btn(action,title,{css:'chip',data:'data-key="'+key+'" aria-pressed="'+(current===key)+'"'})).join('')+'</div>';
 }
 function providerOption(key, name, symbol) {
-  const mark=key==='aquamarine'?'<img src="/assets/aquamarine.png" width="22" height="22" alt="">':icon(symbol,22);
+  const mark=key.startsWith('aquamarine')?'<img src="/assets/aquamarine.png" width="22" height="22" alt="">':icon(symbol,22);
   const label='<span>'+name+'</span>';
   if(state.providers[key]){
-    const target=key==='aquamarine'?'/api/auth/telegram/start?via=aquamarine':'/api/auth/telegram/start';
+    const target=key==='aquamarine'?'#aquamarine-login':key==='aquamarineTelegram'
+      ?'/api/auth/telegram/start?via=aquamarine':'/api/auth/telegram/start';
     return '<a class="btn provider" href="'+target+'">'+mark+label+'</a>';
   }
   return '<div class="provider provider-unavailable">'+mark+label+'<small>Недоступен</small></div>';
@@ -515,7 +522,7 @@ function welcome(page){
   return '<div class="welcome-layout"><section class="panel welcome-account" aria-labelledby="entry-heading"><h1 id="entry-heading">'+panelTitle+'</h1>'+
     '<p class="muted welcome-account-note">'+(signIn?'Используйте сервис, к которому привязан аккаунт.':'Выберите сервис для регистрации.')+'</p>'+
     (message?'<p class="form-error" role="alert">'+message+'</p>':'')+
-    '<div class="providers">'+providerOption('aquamarine','Aquamarine через Telegram','user')+providerOption('telegram','Telegram','telegram')+'</div>'+
+    '<div class="providers">'+(state.providers.aquamarine?providerOption('aquamarine','Aquamarine','user'):'')+providerOption('telegram','Telegram','telegram')+(state.providers.aquamarineTelegram?providerOption('aquamarineTelegram','Aquamarine через Telegram','user'):'')+'</div>'+
     '<div class="welcome-other"><span>'+ (signIn?'Впервые здесь?':'Уже есть аккаунт?') +'</span> <a href="'+link(switchPage)+'">'+switchLabel+'</a></div>'+
     '<div class="welcome-preview"><a class="btn" href="#feed">'+icon('feed',17)+'Смотреть ленту</a>'+
     (state.providers.demo?btn('demo','Деморежим',{css:'ghost'}):'')+'</div></section></div>';
@@ -730,6 +737,14 @@ function appearanceEditor() {
 
 async function view(name,id){
   const posts=values=>page('posts',values);
+  if(name==='aquamarine-login'){
+    const request=await api('auth/aquamarine/start','POST',{});
+    return {html:'<div class="welcome-layout">'+panel('<h1>Вход через Aquamarine</h1>'+
+      '<p>Откройте настройки аккаунта в Aquamarine, выберите «CeZeOs ID» и вставьте запрос входа. Скопируйте подтверждение сюда.</p>'+
+      area('request','Запрос для Aquamarine','readonly',JSON.stringify(request))+
+      form('aqua-login-form',area('proof','Подтверждение из Aquamarine','required maxlength="8192"'),'Войти или создать аккаунт')+
+      '<a href="#login">Другие способы входа</a>')+'</div>'};
+  }
   if(authPages.has(name)) return {html:welcome(name)};
   if(name==='feed'){
     const result=await posts({mode:state.mode,kind:state.filter,scope:state.scope});
@@ -1929,6 +1944,9 @@ async function save(t){
       window.cezeosTheme?.preview();
       tell('Оформление сохранено.');
       break;
+    case 'aqua-login-form':
+      await api('auth/aquamarine/finish','POST',{proof:values.proof.trim()});
+      location.hash='feed'; return loadSession();
     case 'passport-form':
       await api('passports','POST',{name:values.name,bio:values.bio,public:fields.has('public')});
       tell('Паспорт сохранён.');

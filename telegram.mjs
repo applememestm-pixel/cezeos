@@ -88,6 +88,7 @@ function redirect(res, location, cookies = []) {
 
 export function telegramLogin(config, authenticate) {
   const attempts = new Map();
+  const reportFailure = reason => console.warn('[telegram-login] ' + reason);
   const callbackPath = '/api/auth/telegram/callback';
   const loginError = (destination, reason) => destination === '/santa'
     ? '/santa?auth=' + reason : '/socials?auth=' + reason + '#login';
@@ -122,6 +123,7 @@ export function telegramLogin(config, authenticate) {
       .find(part => part.startsWith(prefix))?.slice(prefix.length);
     if (!attempt || attempt.created + transactionAge <= now || !browser ||
         !equalSecret(sha256(browser).toString('hex'), attempt.browser)) {
+      reportFailure(!attempt ? 'unknown_or_expired_attempt' : 'browser_or_expiry_mismatch');
       return redirect(res, '/socials?auth=failed#login');
     }
 
@@ -131,6 +133,7 @@ export function telegramLogin(config, authenticate) {
     if (url.searchParams.get('error') === 'access_denied') return redirect(res, loginError(attempt.destination, 'cancelled'), [expiredCookie]);
     if (!code || code.length > 2048) return redirect(res, loginError(attempt.destination, 'failed'), [expiredCookie]);
 
+    let phase = 'provider_exchange';
     try {
       const body = new URLSearchParams({
         grant_type: 'authorization_code', code, client_id: config.clientId,
@@ -141,10 +144,13 @@ export function telegramLogin(config, authenticate) {
         telegramJson('/token', { method:'POST', body, headers:{ Authorization: 'Basic ' + authorization } }),
         telegramJson('/.well-known/jwks.json')
       ]);
+      phase = 'token_validation';
       const profile = validateTelegramToken(token.id_token, jwks.keys, config, attempt, Math.floor(Date.now()/1000));
+      phase = 'profile_session';
       const session = await authenticate(profile, { requireAquamarine: attempt.requireAquamarine });
       return redirect(res, attempt.destination, [expiredCookie, session]);
     } catch (error) {
+      reportFailure(phase);
       const reason = error?.authReason === 'aqua-link-required' ? 'aqua-link-required' : 'failed';
       return redirect(res, loginError(attempt.destination, reason), [expiredCookie]);
     }

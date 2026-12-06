@@ -8,6 +8,7 @@ import { telegramSettings, telegramLogin } from './telegram.mjs';
 import { openRegion } from './region.mjs';
 import { createGovernance } from './governance.mjs';
 import { createEcosystem } from './ecosystem.mjs';
+import { createAquamarineLogin } from './lib/aquamarine-login.mjs';
 import { createAccess, decodeCursor, encodeCursor } from './lib/access.mjs';
 import { createPosts } from './lib/posts.mjs';
 import { createFilateronShare } from './lib/filateron-share.mjs';
@@ -155,6 +156,24 @@ const handleTelegram = telegramLogin(telegramConfig, async (account, { requireAq
   });
 });
 
+const aquaLoginOrigin = region.descriptor.origin;
+const aquaLoginIssuer = ecosystem.view().issuer;
+const aquaBrowserLogin = process.env.CEZEOS_AQUAMARINE_DIRECT_LOGIN === '1' && aquaLoginIssuer && process.env.CEZEOS_ID_ORIGIN === aquaLoginOrigin
+  ? createAquamarineLogin({ issuer: aquaLoginIssuer, audience: aquaLoginOrigin, problem,
+    authenticate: (challenge, proof) => transaction(() => {
+      const member = ecosystem.loginAccount(challenge, proof, handle => {
+        const id = randomUUID();
+        db.prepare('INSERT INTO profiles (id,name,handle,bio,color,created) VALUES (?,?,?,?,?,?)')
+          .run(id, handle, 'author.' + id, '', 'mint', Date.now());
+        return id;
+      });
+      if (!passports.own(member, aquaLoginOrigin).passport) {
+        passports.save(member, aquaLoginOrigin, { name: profile(member).name, bio: '', public: false });
+      }
+      return issueSession(member, true);
+    })
+  }) : null;
+
 function memberFor(req) {
   const token = req.headers.cookie?.match(/(?:^|;\s*)cezeos=([a-f0-9]{64})(?:;|$)/)?.[1];
   if (!token) return {};
@@ -257,6 +276,19 @@ async function api(req, res, url) {
     if (!(resource === 'uploads' && method === 'PUT') && !req.headers['content-type']?.startsWith('application/json')) throw problem(415, 'Ожидается JSON.');
   }
 
+  if (resource === 'auth' && id === 'aquamarine' && method === 'POST' && path.length === 3) {
+    if (!aquaBrowserLogin || publicOrigin !== aquaLoginOrigin) throw problem(404, 'Вход через Aquamarine недоступен.');
+    if (action === 'start') {
+      const { cookie, details } = aquaBrowserLogin.start();
+      res.setHeader('Set-Cookie', cookie);
+      return json(res, details);
+    }
+    if (action === 'finish') {
+      const { proof } = await payload(req, 9000);
+      res.setHeader('Set-Cookie', aquaBrowserLogin.finish(req.headers.cookie, proof));
+      return json(res, { authenticated: true });
+    }
+  }
   if (terraLogin && resource === 'auth' && id === 'terra' && path.length === 3) {
     if (method === 'GET' && action === 'authorize') {
       const account = member && profile(member);
@@ -468,7 +500,8 @@ async function api(req, res, url) {
   }
   if (resource === 'session' && !id && method === 'GET') {
     return json(res, { profile: member ? profile(member) : null, providers: {
-      telegram: Boolean(providerOrigin), aquamarine: Boolean(providerOrigin && aquaTelegramEnabled), demo,
+      telegram: Boolean(providerOrigin), aquamarine: Boolean(aquaBrowserLogin && publicOrigin === aquaLoginOrigin),
+      aquamarineTelegram: Boolean(providerOrigin && aquaTelegramEnabled), demo,
       ...(filateronShare && publicOrigin === region.descriptor.origin && { filateronShare: true })
     } });
   }

@@ -161,6 +161,15 @@ export function purgeSampleData(db, { detachPosts = false } = {}) {
     removed.comments = run(`DELETE FROM comments WHERE author IN ${P}`, ...profiles);
     removed.reactions = run(`DELETE FROM reactions WHERE member IN ${P}`, ...profiles);
     removed.bookmarks = run(`DELETE FROM bookmarks WHERE member IN ${P}`, ...profiles);
+    if (tableExists(db, 'wiki_pages')) {
+      // Wiki creates page metadata for legacy revisions. Remove only pages whose
+      // complete revision and suggestion histories belong to sample profiles.
+      removed.wiki_pages = run(`DELETE FROM wiki_pages WHERE author IN ${P}
+        AND EXISTS (SELECT 1 FROM wiki w WHERE w.id=wiki_pages.id)
+        AND NOT EXISTS (SELECT 1 FROM wiki w WHERE w.id=wiki_pages.id AND w.author NOT IN ${P})
+        AND NOT EXISTS (SELECT 1 FROM wiki_suggestions s WHERE s.page=wiki_pages.id AND s.author NOT IN ${P})`,
+        ...profiles, ...profiles, ...profiles);
+    }
     removed.memberships = run(`DELETE FROM memberships WHERE member IN ${P} OR group_id IN ${G}`, ...profiles, ...groups);
     removed.groups = groups.length ? run(`DELETE FROM groups WHERE id IN ${G}`, ...groups) : 0;
     removed.follows = run(`DELETE FROM follows WHERE member IN ${P} OR target IN ${P}`, ...profiles, ...profiles);
