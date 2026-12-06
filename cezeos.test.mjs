@@ -1,4 +1,4 @@
-import test, { before, after } from 'node:test';
+import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { start } from './testkit.mjs';
@@ -19,7 +19,7 @@ function wikiTest(name, run) {
   });
 }
 
-before(async () => {
+beforeEach(async () => {
   directory = await mkdtemp(resolve(root, 'data-test-'));
   server = spawn(process.execPath, ['server.mjs'], {
     cwd: root, env: { ...process.env, CEZEOS_DATA_DIR: directory, CEZEOS_PORT: '0', CEZEOS_ALLOW_DEMO: '1' }
@@ -30,7 +30,7 @@ before(async () => {
   assert.ok(url);
 });
 
-after(async () => {
+afterEach(async () => {
   if (server && server.exitCode === null) {
     const exited = once(server, 'exit');
     server.kill();
@@ -71,7 +71,7 @@ test('CeZeOs ID returns the current account and requires a valid session', async
 
 test('the main page promotes CeZeOs and links to the social app', async () => {
   const home = await (await call('')).text();
-  assert.match(home, /Место для вашего творчества/);
+  assert.match(home, /Независимая.*соцсеть/);
   assert.match(home, /href="\/socials#feed"/);
   assert.match(home, /href="\/socials#register"/);
   assert.match(home, /id="projects"/);
@@ -86,6 +86,11 @@ test('the main page promotes CeZeOs and links to the social app', async () => {
 });
 
 test('shell, demo sessions, media visibility, friends, reactions, and comments', async () => {
+  const home = await (await call('')).text();
+  assert.match(home, /href="\/socials#feed"/);
+  assert.doesNotMatch(home, /after-rain\.png/);
+  assert.match(await (await call('socials')).text(), /src="\/app\.js"/);
+  await call('tokens.css');
   const seeded = await (await call('api/posts')).json();
   assert.equal(seeded.length, 3);
   for (const asset of ['assets/after-rain.png', 'assets/between-stations.wav', 'manifest.webmanifest']) {

@@ -7,11 +7,12 @@
 !region.mjs
 !governance.mjs
 !ecosystem.mjs
+!limits.mjs
 !operator.mjs
+!wiki.mjs
 !public/
 !public/**
 !demo.mjs
-!wiki.mjs
 !db/
 !db/**
 !lib/

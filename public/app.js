@@ -497,7 +497,7 @@ function providerOption(key, name, symbol) {
   const mark=key==='aquamarine'?'<img src="/assets/aquamarine.png" width="22" height="22" alt="">':icon(symbol,22);
   const label='<span>'+name+'</span>';
   if(state.providers[key]) return '<a class="btn provider" href="/api/auth/'+key+'/start">'+mark+label+'</a>';
-  return '<button type="button" class="btn provider" disabled aria-label="'+name+' — требуется подключение">'+mark+label+'<span class="provider-note">Требуется подключение</span></button>';
+  return '<div class="provider provider-unavailable">'+mark+label+'<small>Недоступен</small></div>';
 }
 
 function welcome(page){
@@ -508,12 +508,8 @@ function welcome(page){
   const panelTitle=signIn?'Войти в CeZeOs':'Создать аккаунт';
   const switchPage=signIn?'register':'login';
   const switchLabel=signIn?'Создать аккаунт':'Войти';
-  return '<div class="welcome-layout">'+
-    '<section class="welcome-intro"><div class="welcome-emblem" aria-hidden="true"><span class="orbit orbit-inner"></span><span class="orbit orbit-outer"></span><img src="/assets/icon.svg" alt="" width="88" height="88"></div>'+
-    '<h1>Свобода искусства.<br><span>Свобода души.</span></h1>'+
-    '<p>CeZeOs — независимая сеть для людей, которые создают и сохраняют музыку, фотографии, видео и тексты.</p></section>'+
-    '<section class="panel welcome-account" aria-labelledby="entry-heading"><h2 id="entry-heading">'+panelTitle+'</h2>'+
-    '<p class="muted welcome-account-note">'+(signIn?'Выберите сервис, с которым связан ваш аккаунт.':'Выберите сервис для регистрации.')+'</p>'+
+  return '<div class="welcome-layout"><section class="panel welcome-account" aria-labelledby="entry-heading"><h1 id="entry-heading">'+panelTitle+'</h1>'+
+    '<p class="muted welcome-account-note">'+(signIn?'Используйте сервис, к которому привязан аккаунт.':'Выберите сервис для регистрации.')+'</p>'+
     (message?'<p class="form-error" role="alert">'+message+'</p>':'')+
     '<div class="providers">'+providerOption('aquamarine','Aquamarine','user')+providerOption('telegram','Telegram','telegram')+'</div>'+
     '<div class="welcome-other"><span>'+ (signIn?'Впервые здесь?':'Уже есть аккаунт?') +'</span> <a href="'+link(switchPage)+'">'+switchLabel+'</a></div>'+

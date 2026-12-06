@@ -1,0 +1,52 @@
+.santa { max-width: 47rem; padding-block: 3rem 5rem; }
+.santa .intro { max-width: 50ch; }
+.santa-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(1.2rem, 5vw, 2.5rem);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: linear-gradient(120deg, #17231a, #284434);
+  margin-bottom: 1rem;
+}
+.santa-hero .intro { margin-bottom: 0; }
+.ornament {
+  position: absolute;
+  z-index: -1;
+  inset: auto 4% -.25em auto;
+  font-size: clamp(8rem, 25vw, 15rem);
+  color: var(--accent);
+  opacity: .14;
+}
+:root[data-season=halloween] { --accent: #ffc588; --line: #654568; }
+[data-season=halloween] .santa-hero { background: linear-gradient(120deg, #261a2c, #5c344a); }
+.santa-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; }
+.santa section {
+  border: 1px solid var(--line);
+  padding: clamp(1rem, 4vw, 2rem);
+  border-radius: .85rem;
+  background: #17231a;
+}
+.santa h2 { margin: .55rem 0 1rem; }
+.santa form, #organizer, #result { margin-block: 1.2rem; }
+.santa label { display: block; margin-bottom: .35rem; }
+.santa input, .santa textarea {
+  display: block;
+  width: 100%;
+  margin: 0 0 .75rem;
+  padding: .65rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: #101812;
+  color: inherit;
+  font: inherit;
+}
+.santa button { font: inherit; color: inherit; background: transparent; cursor: pointer; }
+.santa button.primary { color: #142012; background: var(--accent); }
+.santa button:disabled { opacity: .6; cursor: wait; }
+.santa [hidden] { display: none; }
+#status:empty { display: none; }
+#recipient { font-size: 1.5rem; font-weight: 650; }
+#recipient-wishes { white-space: pre-wrap; overflow-wrap: anywhere; }
+#exchanges, #exchange-title { overflow-wrap: anywhere; }

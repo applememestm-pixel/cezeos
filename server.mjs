@@ -22,6 +22,8 @@ import { createLive } from './lib/live.mjs';
 import { createSocial } from './lib/social.mjs';
 import { createAddressing, createLimiter, limitClass } from './lib/limits.mjs';
 import { assertDemoStartupSafe, demoRequested, demoRequestAllowed } from './demo.mjs';
+import { createSanta } from './lib/santa.mjs';
+import { createTerraLogin } from './lib/terra-login.mjs';
 import { createWiki } from './wiki.mjs';
 
 const root = fileURLToPath(new URL('./public/', import.meta.url));
@@ -62,6 +64,8 @@ const aceCatalog = createAceCatalog(db);
 const aceSync = createAceSync(db);
 const acePages = createAcePages(db);
 const wiki = createWiki(db, { getGroup: id => getGroup(id), membership: (m, g) => membership(m, g), profile: id => profile(id) });
+const santa = createSanta(db, { transaction, problem });
+const terraLogin = createTerraLogin(process.env, problem);
 const release = JSON.parse(readFileSync(new URL('./package.json', import.meta.url))).version;
 const androidCertificates = (process.env.CEZEOS_ANDROID_SHA256 || '').split(',').map(value=>value.trim().toUpperCase()).filter(Boolean);
 if (androidCertificates.some(value=>!/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(value))) throw new Error('Некорректный SHA-256 сертификата Android.');
@@ -241,6 +245,20 @@ async function api(req, res, url) {
     if (!(resource === 'uploads' && method === 'PUT') && !req.headers['content-type']?.startsWith('application/json')) throw problem(415, 'Ожидается JSON.');
   }
 
+  if (terraLogin && resource === 'auth' && id === 'terra' && path.length === 3) {
+    if (method === 'GET' && action === 'authorize') {
+      const account = member && profile(member);
+      return terraLogin.authorize(res, url.searchParams.get('state'), account && { id: account.id, name: account.name });
+    }
+    if (method === 'POST' && action === 'exchange') {
+      return json(res, terraLogin.exchange(req.headers.authorization, await payload(req, 2048)));
+    }
+  }
+  if (resource === 'santa' && path.length <= 3) {
+    needMember(member);
+    const input = method === 'POST' ? await payload(req, 8192) : {};
+    return json(res, santa(member, method, id, action, input));
+  }
 
   if (resource === 'live' && path.length <= 3) {
     const input = method === 'POST' ? await payload(req) : {};
@@ -735,8 +753,10 @@ async function api(req, res, url) {
 
 function staticFile(req, res, url) {
   if (!['GET', 'HEAD'].includes(req.method)) throw problem(405, 'Метод не поддерживается.');
-  const pathname = url.pathname === '/' ? '/home.html' : /^\/socials\/?$/.test(url.pathname)
-    ? '/index.html' : decodeURIComponent(url.pathname);
+  const pathname = url.pathname === '/' ? '/home.html'
+    : ['/socials', '/socials/'].includes(url.pathname) ? '/index.html'
+    : ['/santa', '/santa/'].includes(url.pathname) ? '/santa.html'
+    : decodeURIComponent(url.pathname);
   const path = resolve(root, '.' + pathname);
   if (!path.startsWith(resolve(root) + sep)) throw problem(404, 'Страница не найдена.');
   const mime = assets[extname(path)];
@@ -769,6 +789,9 @@ const server = createServer(async (req, res) => {
     else staticFile(req, res, url);
   } catch (error) {
     if (!error.status) console.error(error);
+    // A refused upload is still read (and dropped), so the answer arrives.
+    req.resume();
+    if (error.retryAfter && !res.headersSent) res.setHeader('Retry-After', String(error.retryAfter));
     if (!res.headersSent) json(res, { error: error.status ? error.message : 'Не удалось выполнить запрос.' }, error.status || 500);
     else res.destroy();
   }
