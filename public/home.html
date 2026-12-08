@@ -3,10 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101214">
-  <meta name="description" content="CeZeOs — независимая соцсеть для публикаций, сообществ и закладок.">
+  <meta name="theme-color" content="#101311">
+  <meta name="description" content="CeZeOs — независимая соцсеть для публикаций, сообществ и коллекций.">
   <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/home.css">
   <script type="module" src="/home.js"></script>
   <title>CeZeOs — независимая соцсеть</title>
@@ -14,67 +13,78 @@
 <body>
   <header class="site-header">
     <div class="frame header-inner">
-      <a class="brand" href="/" aria-current="page"><img src="/assets/icon.svg" width="32" height="32" alt="">CeZeOs</a>
+      <a class="brand" href="/" aria-current="page"><img src="/assets/icon.svg" width="28" height="28" alt="">CeZeOs</a>
       <nav aria-label="Основное меню">
         <a class="header-projects" href="#projects">Проекты</a>
         <a class="button" href="/socials#login">Войти</a>
       </nav>
     </div>
   </header>
-  <main class="frame">
-    <div class="home-grid">
-      <section class="intro" aria-labelledby="headline">
-        <h1 id="headline">Независимая<br class="headline-break"> соцсеть</h1>
-        <p>Публикуйте музыку, фото, видео и тексты. Подписывайтесь на авторов, общайтесь в сообществах и сохраняйте записи в закладки.</p>
-        <div class="actions">
-          <a class="button primary" href="/socials#feed">Открыть ленту</a>
-          <a class="button" href="/socials#register">Создать аккаунт</a>
-        </div>
-      </section>
-      <nav class="directory" aria-labelledby="directory-title">
-        <h2 id="directory-title">Разделы CeZeOs</h2>
-        <a class="directory-row" href="/socials#groups">
-          <span class="section-icon" data-icon="groups" aria-hidden="true"></span>
-          <span><strong>Сообщества</strong><small>Публикации и обсуждения по интересам</small></span>
-        </a>
-        <a class="directory-row" href="/socials#bookmarks">
-          <span class="section-icon" data-icon="bookmark" aria-hidden="true"></span>
-          <span><strong>Закладки</strong><small>Сохранённые публикации</small></span>
-        </a>
-        <a class="directory-row" href="/socials#wiki">
-          <span class="section-icon" data-icon="book" aria-hidden="true"></span>
-          <span><strong>Статьи и Wiki</strong><small>Статьи и справка по CeZeOs</small></span>
-        </a>
-        <a class="directory-row" href="/socials#regions">
-          <span class="section-icon" data-icon="globe" aria-hidden="true"></span>
-          <span><strong>Регионы</strong><small>Текущий регион и подключённые регионы сети</small></span>
-        </a>
-      </nav>
+  <main>
+    <div class="hero-field">
+      <div class="frame hero">
+        <section class="intro" aria-labelledby="headline">
+          <p class="eyebrow">Независимая соцсеть</p>
+          <h1 id="headline">Своя лента.<br><em>Свой круг.</em></h1>
+          <p class="description">Публикуйте музыку, фото, видео и тексты. Общайтесь в сообществах и собирайте понравившиеся работы в коллекции.</p>
+          <div class="actions">
+            <a class="button primary" href="/socials#feed">Открыть ленту</a>
+            <a class="button" href="/socials#register">Создать аккаунт</a>
+          </div>
+        </section>
+
+        <nav class="star-panel" aria-labelledby="star-title">
+          <div class="panel-header">
+            <h2 id="star-title">Разделы CeZeOs</h2>
+            <div class="star-controls" hidden>
+              <button type="button" data-turn="-1" aria-label="Повернуть звезду против часовой стрелки">↶</button>
+              <button type="button" data-turn="1" aria-label="Повернуть звезду по часовой стрелке">↷</button>
+            </div>
+          </div>
+          <div class="star-stage">
+            <div class="star-orbit">
+              <div class="star-mark" aria-hidden="true"></div>
+              <ul class="star-links">
+                <li><a href="/socials#feed">Лента</a></li>
+                <li><a href="/socials#groups">Сообщества</a></li>
+                <li><a href="/socials#boards">Коллекции</a></li>
+                <li><a href="/socials#photo">Фотографии</a></li>
+                <li><a href="/socials#regions">Регионы</a></li>
+                <li><a href="/socials#bookmarks">Закладки</a></li>
+                <li><a href="/socials#wiki">Wiki</a></li>
+                <li><a href="/socials#audio">Музыка</a></li>
+              </ul>
+            </div>
+          </div>
+          <p class="star-help" hidden>
+            <span class="mouse-help">Прокрутите колесо или зажмите кнопку мыши и ведите вверх или вниз.</span>
+            <span class="touch-help">Проведите по звезде вверх или вниз.</span>
+          </p>
+        </nav>
+      </div>
     </div>
-    <section class="projects" id="projects" aria-labelledby="projects-title">
+
+    <section class="projects frame" id="projects" aria-labelledby="projects-title">
       <h2 id="projects-title">Проекты</h2>
-      <article class="project">
-        <span class="section-icon" data-icon="globe" aria-hidden="true"></span>
-        <div>
+      <div class="project-grid">
+        <a class="project" href="https://geo.aquamarinemessenger.pw/">
+          <span class="project-icon" data-icon="globe" aria-hidden="true"></span>
           <h3>Terra</h3>
           <p>Географическая игра про страны, флаги, гербы и столицы.</p>
-        </div>
-        <a class="button" href="https://geo.aquamarinemessenger.pw/">Играть в Terra</a>
-      </article>
-      <article class="project">
-        <span class="section-icon" data-icon="people" aria-hidden="true"></span>
-        <div><h3>Тайный Санта</h3><p>Обмен подарками с анонимными списками желаний.</p></div>
-        <a class="button" href="/santa">Открыть</a>
-      </article>
-      <article class="project">
-        <span class="section-icon" data-icon="comment" aria-hidden="true"></span>
-        <div><h3>Aquamarine</h3><p>Мессенджер проекта.</p></div>
-        <a class="button" href="https://aquamarinemessenger.pw/">Открыть сайт</a>
-      </article>
+        </a>
+        <a class="project" href="/santa">
+          <span class="project-icon" data-icon="people" aria-hidden="true"></span>
+          <h3>Тайный Санта</h3>
+          <p>Обмен подарками с анонимными списками желаний.</p>
+        </a>
+        <a class="project" href="https://aquamarinemessenger.pw/">
+          <span class="project-icon" data-icon="comment" aria-hidden="true"></span>
+          <h3>Aquamarine</h3>
+          <p>Мессенджер со сквозным шифрованием.</p>
+        </a>
+      </div>
     </section>
   </main>
-  <footer class="frame">
-    <a href="/socials#governance">Синклит</a>
-  </footer>
+  <footer class="frame"><span>CeZeOs</span><a href="/socials#governance">Синклит</a></footer>
 </body>
 </html>
