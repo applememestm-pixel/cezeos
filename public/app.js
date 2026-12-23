@@ -496,7 +496,10 @@ function chips(items,current,action,label){
 function providerOption(key, name, symbol) {
   const mark=key==='aquamarine'?'<img src="/assets/aquamarine.png" width="22" height="22" alt="">':icon(symbol,22);
   const label='<span>'+name+'</span>';
-  if(state.providers[key]) return '<a class="btn provider" href="/api/auth/'+key+'/start">'+mark+label+'</a>';
+  if(state.providers[key]){
+    const target=key==='aquamarine'?'/api/auth/telegram/start?via=aquamarine':'/api/auth/telegram/start';
+    return '<a class="btn provider" href="'+target+'">'+mark+label+'</a>';
+  }
   return '<div class="provider provider-unavailable">'+mark+label+'<small>Недоступен</small></div>';
 }
 
@@ -504,6 +507,7 @@ function welcome(page){
   const signIn=page==='login';
   const error=new URLSearchParams(location.search).get('auth');
   const message=error==='cancelled'?'Вход отменён. Можно попробовать снова.':
+    error==='aqua-link-required'?'Этот Telegram не привязан к Aquamarine. Выберите привязанный аккаунт или подключите Telegram в настройках Aquamarine.':
     error==='failed'?'Не удалось завершить вход. Попробуйте снова.':'';
   const panelTitle=signIn?'Войти в CeZeOs':'Создать аккаунт';
   const switchPage=signIn?'register':'login';
@@ -511,7 +515,7 @@ function welcome(page){
   return '<div class="welcome-layout"><section class="panel welcome-account" aria-labelledby="entry-heading"><h1 id="entry-heading">'+panelTitle+'</h1>'+
     '<p class="muted welcome-account-note">'+(signIn?'Используйте сервис, к которому привязан аккаунт.':'Выберите сервис для регистрации.')+'</p>'+
     (message?'<p class="form-error" role="alert">'+message+'</p>':'')+
-    '<div class="providers">'+providerOption('aquamarine','Aquamarine','user')+providerOption('telegram','Telegram','telegram')+'</div>'+
+    '<div class="providers">'+providerOption('aquamarine','Aquamarine через Telegram','user')+providerOption('telegram','Telegram','telegram')+'</div>'+
     '<div class="welcome-other"><span>'+ (signIn?'Впервые здесь?':'Уже есть аккаунт?') +'</span> <a href="'+link(switchPage)+'">'+switchLabel+'</a></div>'+
     '<div class="welcome-preview"><a class="btn" href="#feed">'+icon('feed',17)+'Смотреть ленту</a>'+
     (state.providers.demo?btn('demo','Деморежим',{css:'ghost'}):'')+'</div></section></div>';
