@@ -780,7 +780,8 @@ async function view(name,id){
       '<button type="button" data-action="people" '+data+' data-key="following">'+count(person.followingCount,['подписка','подписки','подписок'])+'</button></div>';
     const detail='@'+person.handle+(person.created?' · с '+day(person.created):'');
     const passportLink=person.passportId||own?'<a class="btn" href="'+link('passport',own?'':person.passportId)+'">Паспорт CeZeOs ID</a>':'';
-    const head=hero(person,detail,tools+passportLink,stats)+(person.blocked?'<p class="panel empty">Вы заблокировали этого пользователя. Его записи вам не показываются.</p>':'');
+    const shareProfile=/^[a-z0-9_.]{3,32}$/i.test(person.handle||'')?btn('share-profile','Ссылка на профиль',{data:'data-handle='+JSON.stringify(person.handle)}):'';
+    const head=hero(person,detail,tools+shareProfile+passportLink,stats)+(person.blocked?'<p class="panel empty">Вы заблокировали этого пользователя. Его записи вам не показываются.</p>':'');
     const tabList=tabs([['posts','Записи'],['media','Медиа'],['boards','Коллекции']],tab,key=>link('profile',target,key==='posts'?'':key));
     if(tab==='boards'){
       const list=await api('boards?owner='+uri(target));
@@ -1427,6 +1428,13 @@ async function perform(key,data){
       return;
     }
     case 'comments-more': return loadComments(data.id,state.commentNext.get(data.id)||'');
+    case 'share-profile': {
+      const handle=String(data.handle||'').toLowerCase();
+      if(!/^[a-z0-9_.]{3,32}$/.test(handle)) return tell('Некорректный ник.');
+      const url=new URL('/@'+encodeURIComponent(handle),location.origin).href;
+      try{await navigator.clipboard.writeText(url);return tell('Ссылка на профиль скопирована.');}catch{}
+      return open('Ссылка на профиль',field('url','Ссылка','readonly',url));
+    }
     case 'share': {
       closePopover();
       const url=new URL(link('post',data.id),location.href).href;

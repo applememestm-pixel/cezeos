@@ -346,3 +346,35 @@ wikiTest('wiki: a protected page, joining again, and a closed community through 
   assert.equal(one.body, 'v1');
   assert.equal((await (await call('api/wiki/' + id + '/history', { cookie: m.cookie })).json()).more, false);
 });
+
+test('short profile links resolve current handles without creating contacts', async () => {
+  const {user, cookie} = await asUser('Проверка коротких ссылок');
+  const viewer = await asUser('Проверка просмотра');
+  await call('api/profiles/'+user.id,{method:'PATCH',cookie,data:{handle:'qa.profile_link'}});
+  const route = '@qa.profile_link';
+  for(const method of ['GET','HEAD']){
+    const r=await fetch(url+route,{method,redirect:'manual'});
+    assert.equal(r.status,302);
+    assert.equal(r.headers.get('location'),'/socials#profile/'+encodeURIComponent(user.id));
+    assert.equal(r.headers.get('cache-control'),'no-store');
+  }
+  const alias=await fetch(url+'%40QA.PROFILE_LINK/',{redirect:'manual'});
+  assert.equal(alias.status,302);
+  assert.equal(alias.headers.get('location'),'/socials#profile/'+encodeURIComponent(user.id));
+  const browser=await fetch(url+route);
+  assert.equal(browser.status,200);
+  assert.match(await browser.text(),/src="\/app\.js"/);
+  for(const bad of ['@no-such-qa-user','@a','@qa.profile_link%2fextra','@qa%252eprofile_link','@qa.profile_link%3fnext=https%3a%2f%2fevil.invalid','@%ZZ']){
+    assert.equal((await fetch(url+bad,{redirect:'manual'})).status,404,bad);
+  }
+  assert.equal((await fetch(url+route,{method:'POST',redirect:'manual'})).status,405);
+  const profile=await (await call('api/profiles/'+user.id,{cookie:viewer.cookie})).json();
+  assert.equal(profile.friendship,null);
+  assert.equal(profile.following,false);
+  await call('api/profiles/'+user.id+'/block',{method:'POST',cookie:viewer.cookie,data:{active:true}});
+  const blocked=await fetch(url+route,{headers:{Cookie:viewer.cookie},redirect:'manual'});
+  assert.equal(blocked.status,404);
+  await call('api/profiles/'+user.id,{method:'PATCH',cookie,data:{handle:'qa.profile_new'}});
+  assert.equal((await fetch(url+route,{redirect:'manual'})).status,404);
+  assert.equal((await fetch(url+'@qa.profile_new',{redirect:'manual'})).status,302);
+});

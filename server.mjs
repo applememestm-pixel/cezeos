@@ -793,6 +793,20 @@ const server = createServer(async (req, res) => {
         namespace:'android_app',package_name:'org.cezeos.app',sha256_cert_fingerprints:androidCertificates
       }}]);
     }
+    // Short human-readable public profile links, resolving the current handle.
+    // A link is a read-only navigation, never a friendship request or invitation.
+    if (url.pathname.startsWith('/@') || /^\/%40/i.test(url.pathname)) {
+      if (!['GET','HEAD'].includes(req.method)) throw problem(405, 'Метод не поддерживается.');
+      let decoded;
+      try { decoded = decodeURIComponent(url.pathname); } catch { throw problem(404, 'Профиль не найден.'); }
+      const match = /^\/@([a-z0-9_.]{3,32})\/?$/i.exec(decoded);
+      if (!match) throw problem(404, 'Профиль не найден.');
+      const row = db.prepare('SELECT id FROM profiles WHERE handle = ?').get(match[1].toLowerCase());
+      const viewer = memberFor(req).member;
+      if (!row || (viewer && access.blocked(viewer, row.id))) throw problem(404, 'Профиль не найден.');
+      res.writeHead(302, { Location: '/socials#profile/' + encodeURIComponent(row.id), 'Cache-Control': 'no-store' });
+      return res.end();
+    }
     if (url.pathname.startsWith('/api/')) await api(req, res, url);
     else staticFile(req, res, url);
   } catch (error) {
